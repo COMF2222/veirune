@@ -173,6 +173,7 @@ fn presence_config(settings: &config::Settings) -> Option<discord::Config> {
         lyrics: settings.discord_lyrics,
         hide_on_pause: settings.discord_hide_on_pause,
         button: settings.discord_button,
+        paused_label: settings.language.text("Paused", "На паузе").to_owned(),
     })
 }
 
@@ -932,6 +933,7 @@ async fn player_state(
                     elapsed_secs: (current.position_ms / 1000) as i64,
                     playing: current.is_playing && !current.loading,
                     lyric,
+                    playback_rate: current.playback_speed,
                 });
                 *last_presence = Some(stamp);
             }

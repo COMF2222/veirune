@@ -1107,6 +1107,25 @@
           "Discord errors are now shown in the integration settings, and a reminder about Discord activity privacy is displayed when connected."
         ]
       }
+    },
+    {
+      "version": "1.0.5",
+      "ru": {
+        "title": "Discord Rich Presence как в SoundCloud Desktop",
+        "changes": [
+          "Discord Rich Presence переделан по принципу SoundCloud Desktop: статус теперь отправляется с заголовком трека или автора, обложкой в 500px и ссылкой без параметров.",
+          "Добавлен лимит Discord (не более 5 обновлений за 20 секунд), задержка перед отправкой и обновление статуса каждые 15 секунд — быстрые смены строк текста больше не мешают отображению.",
+          "Исправлены таймстемпы трека, отображение «На паузе» и поведение режимов «Трек», «Только автор» и «Только активность»."
+        ]
+      },
+      "en": {
+        "title": "Discord Rich Presence like SoundCloud Desktop",
+        "changes": [
+          "Reworked Discord Rich Presence to match SoundCloud Desktop: the status now sends the track or artist header, 500px artwork and a clean link without query parameters.",
+          "Added Discord's rate limit (at most 5 updates per 20 seconds), a short send debounce and a 15-second heartbeat, so fast lyric changes no longer break the display.",
+          "Fixed track timestamps, the Paused label and the Track, Artist only and Activity only modes."
+        ]
+      }
     }
   ]
 }

@@ -557,6 +557,7 @@ impl App {
                 lyrics: settings.discord_lyrics,
                 hide_on_pause: settings.discord_hide_on_pause,
                 button: settings.discord_button,
+                paused_label: settings.language.text("Paused", "На паузе").to_owned(),
             }));
         }
         Self {
@@ -3361,6 +3362,7 @@ impl App {
                 lyrics: self.settings.discord_lyrics,
                 hide_on_pause: self.settings.discord_hide_on_pause,
                 button: self.settings.discord_button,
+                paused_label: self.settings.language.text("Paused", "На паузе").to_owned(),
             });
         self.discord.configure(config);
         // Force the next player poll to publish the current paused/playing state.
@@ -3780,6 +3782,7 @@ impl App {
                     elapsed_secs: (pos / 1000) as i64,
                     playing,
                     lyric: None,
+                    playback_rate: 1.0,
                 });
             }
         } else if track_changed {
