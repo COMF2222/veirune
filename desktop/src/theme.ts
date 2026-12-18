@@ -64,8 +64,11 @@ export function readableAccent(accent: readonly number[], background: readonly n
   return [...text]
 }
 
-// Floating controls must cover the page behind them, including at 0% panel
-// opacity. Calculate their contrast against their own solid material.
+export function effectiveAccentColor(accent: readonly number[], light: boolean) {
+  if (!light) return [...accent]
+  return contrast(accent, [241, 242, 246]) >= 3 ? [...accent] : [255, 85, 25]
+}
+
 export function popupPalette(settings: Pick<Settings, 'panel_rgb'>, light: boolean) {
   return panelPalette(settings.panel_rgb ?? (light ? [247, 248, 250] : [26, 29, 37]), 1, light)
 }
@@ -77,39 +80,49 @@ export function applyThemeCustomization(settings: Settings) {
   const rgb = (value: number[]) => `rgb(${value.join(' ')})`
   const property = (name: string, value: string | null) => value === null
     ? root.style.removeProperty(name) : root.style.setProperty(name, value)
-  root.dataset.customPanels = String(!!settings.panel_rgb)
-  root.dataset.customText = String(!!settings.text_rgb)
-  root.dataset.customMutedText = String(!!settings.muted_text_rgb)
-  root.dataset.headingOpacity = String(settings.heading_opacity != null)
-  property('--user-text', settings.text_rgb ? rgb(settings.text_rgb) : null)
-  property('--user-text-muted', settings.muted_text_rgb ? rgb(settings.muted_text_rgb) : null)
-  property('--panel-color', settings.panel_rgb ? rgb(settings.panel_rgb) : null)
   const light = root.dataset.theme === 'light'
-  const palette = settings.panel_rgb ? panelPalette(settings.panel_rgb, settings.panel_opacity ?? .85, light) : null
+  const baseSurface = light ? [241, 242, 246] : [14, 16, 21]
+  // A custom colour made for dark mode (often near-white) must not erase text
+  // or controls after switching to the light theme.
+  const customText = settings.text_rgb && contrast(settings.text_rgb, baseSurface) >= 1.8
+    ? settings.text_rgb : null
+  const customMuted = settings.muted_text_rgb && contrast(settings.muted_text_rgb, baseSurface) >= 1.8
+    ? settings.muted_text_rgb : null
+  const accent = effectiveAccentColor(settings.accent_rgb, light)
+  const panelOpacity = settings.panel_opacity ?? .85
+  root.dataset.customPanels = String(!!settings.panel_rgb)
+  root.dataset.transparentPanels = String(light && !!settings.panel_rgb && panelOpacity < 0.55)
+  root.dataset.customText = String(!!customText)
+  root.dataset.customMutedText = String(!!customMuted)
+  root.dataset.headingOpacity = String(settings.heading_opacity != null)
+  property('--user-text', customText ? rgb(customText) : null)
+  property('--user-text-muted', customMuted ? rgb(customMuted) : null)
+  property('--panel-color', settings.panel_rgb ? rgb(settings.panel_rgb) : null)
+  const palette = settings.panel_rgb ? panelPalette(settings.panel_rgb, panelOpacity, light) : null
   const headingPalette = settings.panel_rgb ? panelPalette(settings.panel_rgb, headingSurfaceOpacity(settings), light) : null
   const popup = popupPalette(settings, light)
   property('--popup-fill', rgb(popup.raised))
   property('--popup-card', rgb(popup.surface))
-  property('--popup-text', rgb(settings.text_rgb ?? popup.text))
-  property('--popup-muted', rgb(settings.muted_text_rgb ?? popup.muted))
+  property('--popup-text', rgb(customText ?? popup.text))
+  property('--popup-muted', rgb(customMuted ?? popup.muted))
   property('--popup-line', rgb(popup.controlLine))
-  property('--popup-accent', rgb(readableAccent(settings.accent_rgb, popup.raised, popup.text)))
+  property('--popup-accent', rgb(readableAccent(accent, popup.raised, popup.text)))
   property('--panel-fill', palette ? `rgb(${palette.surface.join(' ')} / ${palette.alpha})` : null)
   property('--panel-nav-fill', palette ? `rgb(${palette.nav.join(' ')} / ${palette.alpha})` : null)
   property('--panel-raised-fill', palette ? `rgb(${palette.raised.join(' ')} / ${palette.alpha})` : null)
-  property('--panel-text', palette ? rgb(settings.text_rgb ?? palette.text) : null)
-  property('--panel-muted', palette ? rgb(settings.muted_text_rgb ?? palette.muted) : null)
+  property('--panel-text', palette ? rgb(customText ?? palette.text) : null)
+  property('--panel-muted', palette ? rgb(customMuted ?? palette.muted) : null)
   property('--panel-line', palette ? `rgb(${palette.text.join(' ')} / .1)` : null)
   property('--panel-control-line', palette ? rgb(palette.controlLine) : null)
-  property('--panel-accent', palette ? rgb(readableAccent(settings.accent_rgb, palette.backgrounds[light ? 0 : 2], palette.text)) : null)
-  property('--page-text', rgb(settings.text_rgb ?? (light ? [32, 36, 49] : [241, 241, 244])))
-  property('--page-muted', rgb(settings.muted_text_rgb ?? (light ? [98, 105, 121] : [146, 149, 161])))
+  property('--panel-accent', palette ? rgb(readableAccent(accent, palette.backgrounds[light ? 0 : 2], palette.text)) : null)
+  property('--page-text', rgb(customText ?? (light ? [32, 36, 49] : [241, 241, 244])))
+  property('--page-muted', rgb(customMuted ?? (light ? [98, 105, 121] : [146, 149, 161])))
   root.dataset.transparentHeadings = String(headingSurfaceOpacity(settings) < .5)
   property('--panel-blur', `${settings.panel_blur ?? 12}px`)
   property('--heading-opacity', settings.heading_opacity == null ? null : String(headingSurfaceOpacity(settings)))
   property('--user-heading-rgb', headingPalette ? headingPalette.surface.join(' ') : null)
-  property('--heading-text', rgb(settings.text_rgb ?? headingPalette?.text ?? (light ? [32, 36, 49] : [241, 241, 244])))
-  property('--heading-muted', rgb(settings.muted_text_rgb ?? headingPalette?.muted ?? (light ? [98, 105, 121] : [146, 149, 161])))
+  property('--heading-text', rgb(customText ?? headingPalette?.text ?? (light ? [32, 36, 49] : [241, 241, 244])))
+  property('--heading-muted', rgb(customMuted ?? headingPalette?.muted ?? (light ? [98, 105, 121] : [146, 149, 161])))
   property('--interface-text-scale', String(interfaceScale(settings, 'interface_text_scale')))
   property('--interface-scale', String(interfaceScale(settings, 'interface_scale')))
   property('--layout-scale', String(interfaceLayoutScale(settings)))

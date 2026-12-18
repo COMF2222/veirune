@@ -3,7 +3,8 @@
   "identifier": "default",
   "description": "Main Fastcloud window",
   "windows": [
-    "main"
+    "main",
+    "playback"
   ],
   "permissions": [
     "core:default",

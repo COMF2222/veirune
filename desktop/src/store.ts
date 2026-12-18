@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 
-export type Page = 'home' | 'discover' | 'catalog' | 'search' | 'feed' | 'library' | 'offline' | 'likes' | 'history' | 'reposts' | 'inbox' | 'settings' | 'playlist' | 'artist' | 'track' | 'statistics' | 'leaderboard' | 'collections' | 'messages'
+export type Page = 'home' | 'moments' | 'discover' | 'catalog' | 'search' | 'feed' | 'library' | 'offline' | 'likes' | 'history' | 'reposts' | 'inbox' | 'settings' | 'playlist' | 'artist' | 'track' | 'statistics' | 'leaderboard' | 'collections' | 'messages'
 type Location = { page: Page; search: string; searchKind: 'tracks' | 'artists'; playlistId: number | null; playlistTitle: string; artistId: number | null; artistName: string; trackId: number | null; trackTitle: string }
 type AppStore = Location & {
   accountSettingsRequested: boolean
@@ -9,7 +9,7 @@ type AppStore = Location & {
   artistLookup: string | null
   queueOpen: boolean
   uploadPath: string | null
-  libraryTab: 'overview' | 'tracks' | 'playlists' | 'liked_playlists' | 'albums' | 'uploads' | 'stations' | 'artists' | 'history' | 'dislikes'
+  libraryTab: 'overview' | 'tracks' | 'superlikes' | 'playlists' | 'liked_playlists' | 'albums' | 'uploads' | 'stations' | 'artists' | 'history' | 'dislikes'
   history: Location[]
   historyIndex: number
   setPage: (page: Page) => void
@@ -24,13 +24,13 @@ type AppStore = Location & {
   goForward: () => void
   setQueueOpen: (open: boolean) => void
   setUploadPath: (path: string | null) => void
-  setLibraryTab: (tab: 'overview' | 'tracks' | 'playlists' | 'liked_playlists' | 'albums' | 'uploads' | 'stations' | 'artists' | 'history' | 'dislikes') => void
+  setLibraryTab: (tab: 'overview' | 'tracks' | 'superlikes' | 'playlists' | 'liked_playlists' | 'albums' | 'uploads' | 'stations' | 'artists' | 'history' | 'dislikes') => void
 }
 
 const defaultLocation: Location = { page: 'home', search: '', searchKind: 'tracks', playlistId: null, playlistTitle: '', artistId: null, artistName: '', trackId: null, trackTitle: '' }
 const navigationKey = 'fastcloud:last-location:v1'
-const pages: Page[] = ['home', 'discover', 'catalog', 'search', 'feed', 'library', 'offline', 'likes', 'history', 'reposts', 'inbox', 'settings', 'playlist', 'artist', 'track', 'statistics', 'leaderboard', 'collections', 'messages']
-const libraryTabs: AppStore['libraryTab'][] = ['overview', 'tracks', 'playlists', 'liked_playlists', 'albums', 'uploads', 'stations', 'artists', 'history', 'dislikes']
+const pages: Page[] = ['home', 'moments', 'discover', 'catalog', 'search', 'feed', 'library', 'offline', 'likes', 'history', 'reposts', 'inbox', 'settings', 'playlist', 'artist', 'track', 'statistics', 'leaderboard', 'collections', 'messages']
+const libraryTabs: AppStore['libraryTab'][] = ['overview', 'tracks', 'superlikes', 'playlists', 'liked_playlists', 'albums', 'uploads', 'stations', 'artists', 'history', 'dislikes']
 function savedNavigation(): { location: Location; libraryTab: AppStore['libraryTab'] } | null {
   try {
     const saved = JSON.parse(localStorage.getItem(navigationKey) || 'null')

@@ -7,6 +7,7 @@ import { Artwork, Empty } from './App'
 import { artist, duration, type Track } from './types'
 import { useApp } from './store'
 import { useVirtualRows } from './useVirtualRows'
+import { openTrackContextMenu } from './TrackMenu'
 
 export function DislikedTracks({ filter = '' }: { filter?: string }) {
   const queryClient = useQueryClient()
@@ -42,7 +43,7 @@ export function DislikedTracks({ filter = '' }: { filter?: string }) {
     {!tracks.length ? <Empty message={search ? t('Ничего не найдено', 'Nothing found') : t('Дизлайков пока нет', 'No disliked tracks')} /> :
       <div ref={virtual.ref} className="disliked-list">
         {virtual.start > 0 && <div style={{ height: virtual.start * rowHeight }} aria-hidden="true" />}
-        {tracks.slice(virtual.start, virtual.end).map(track => <article className="disliked-row" key={track.id} style={{ height: rowHeight }}>
+        {tracks.slice(virtual.start, virtual.end).map(track => <article className="disliked-row" key={track.id} style={{ height: rowHeight }} onContextMenu={event => openTrackContextMenu(track, event)}>
           <button className="disliked-cover" onClick={() => void play(track)} aria-label={`${t('Слушать', 'Play')} ${track.title}`}><Artwork item={track} /><Play size={16} /></button>
           <button className="disliked-info" onClick={() => useApp.getState().openTrack(track.id, track.title)}><strong>{track.title}</strong><small>{artist(track)} · {duration(track.full_duration_ms || track.duration || 0)}</small></button>
           <div className="disliked-actions"><ShareButton item={track} english={!!english} /><button className="secondary-button" disabled={busy !== null} onClick={() => void restore(track)} title={t('Убрать дизлайк', 'Remove dislike')}><Undo2 size={16} /><span>{t('Убрать дизлайк', 'Remove dislike')}</span></button><button className="icon-button" disabled={busy !== null} onClick={() => void restore(track, true)} aria-label={t('Убрать дизлайк и лайкнуть', 'Remove dislike and like')} title={t('Убрать дизлайк и лайкнуть', 'Remove dislike and like')}><Heart size={18} /></button></div>

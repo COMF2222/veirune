@@ -22,8 +22,11 @@ export function useWebPlayback() {
   useEffect(() => {
     if (!view) return
     const generation = view.generation
-    const audio = new Audio()
+    const audio = document.createElement('audio')
     audio.preload = 'auto'
+    audio.setAttribute('aria-hidden', 'true')
+    audio.style.cssText = 'position:fixed;width:1px;height:1px;left:-9999px;top:-9999px;opacity:0;pointer-events:none;'
+    document.body.append(audio)
     let hls: Hls | null = null, disposed = false, terminal = false, seekRevision = -1, lastReport = 0, desiredPlaying: boolean | null = null
     const base = new URL('/', convertFileSrc('playback', 'veirune-media'))
     const url = (path: string) => new URL(path, base).href
@@ -51,6 +54,17 @@ export function useWebPlayback() {
       }
     }
     active.current = { generation, audio, apply }
+    const escape = /Windows/i.test(navigator.userAgent) && Object.keys(view.source.license_paths).length > 0 && Object.keys(view.source.license_paths).some(system => system === 'com.microsoft.playready' || system === 'com.widevine.alpha')
+    if (escape) {
+      // Protected CDM playback can blank the whole WebView2 window on Windows.
+      // Skip that fallback instead of hiding the interface while audio continues.
+      fail('failed')
+      return () => {
+        disposed = true
+        audio.remove()
+        if (active.current?.generation === generation) active.current = null
+      }
+    }
     audio.addEventListener('loadedmetadata', apply)
     audio.addEventListener('canplay', () => report('ready'))
     audio.addEventListener('playing', () => report('playing'))
@@ -89,6 +103,7 @@ export function useWebPlayback() {
       hls?.destroy()
       audio.removeAttribute('src')
       audio.load()
+      audio.remove()
       if (active.current?.generation === generation) active.current = null
     }
   }, [view?.generation])

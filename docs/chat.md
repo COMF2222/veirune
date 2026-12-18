@@ -30,6 +30,25 @@ request, including requests with guessed IDs.
 | POST `/v1/chat/block` `{peerId, blocked}` | Block/unblock delivery between these accounts |
 | POST `/v1/chat/threads/{id}/report` `{reason}` | Report `spam`/`harassment`, block and archive |
 | GET `/v1/admin/chat/reports` | Owner only: 20 latest reports with five recent messages each |
+| POST `/v1/chat/groups` `{name, memberIds}` | Create a group with 1–9 mutual friends |
+| GET `/v1/chat/groups/{id}` | Group title, owner and members |
+| GET `/v1/chat/groups/{id}/messages` | Last 50 group messages; `before` or `after` paginates |
+| POST `/v1/chat/groups/{id}/messages` | Send `{text, nonce, attachment}` to the group |
+| POST `/v1/chat/groups/{id}/read` `{through}` | Advance the reader's watermark in the group |
+| POST `/v1/chat/groups/{id}/leave` `{}` | Leave the group; ownership passes to the earliest remaining member |
+| GET `/v1/chat/groups/{id}/listen` | Shared playback state, queue and current position |
+| POST `/v1/chat/groups/{id}/listen/queue` `{trackId}` | Any member adds a public track to the shared queue |
+| POST `/v1/chat/groups/{id}/listen/playback` `{action, positionMs?, itemId?}` | Shared `play`, `pause`, `seek`, `next` or `jump` control |
+
+Group messages reuse the same public-music attachment validation and nonce
+idempotency as direct messages. Group inbox entries use `kind: "group"` with a
+title, owner and member count. The shared listening state stores only resolved
+public track metadata; clients poll it while the group is open and apply the
+same current track, position and play/pause state to their local player. Tracks
+advance in the queue automatically when the stored duration elapses. The
+schema additions (`chat_groups`, `chat_group_members`, `chat_group_messages`,
+`chat_group_queue`, `chat_group_listen`) are created by the existing idempotent
+`chat.initialize` migration and included in SQLite backups.
 
 Opening a thread and sending a new message recheck both SoundCloud follow
 directions without using cached membership. Contacts and read-only eligibility
@@ -75,7 +94,9 @@ private conversations through the chat API.
 
 Limits: 4000 characters per message, 32 KiB request bodies, 50 messages per page,
 100 inbox summaries, 200 registered contact candidates, 30 new messages per
-minute and 300 per hour per sender. Polling runs every three seconds while the
+minute and 300 per hour per sender. Groups hold up to 10 participants
+(including the creator); their shared queue is open to every member.
+Polling runs every three seconds while the
 chat page is visible and every 15 seconds for the inbox badge on other pages.
 Background-hidden windows pause polling. Read receipts require a visible,
 focused window at the end of the received conversation.

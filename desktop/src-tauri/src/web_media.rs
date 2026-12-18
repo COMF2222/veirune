@@ -59,7 +59,7 @@ pub fn handle(
         dev_origin.as_deref(),
         cfg!(target_os = "macos"),
     );
-    if context.webview_label() != "main"
+    if !matches!(context.webview_label(), "main" | "playback")
         || !trusted
         || !crate::api::web_playback::resource_path(&path)
     {

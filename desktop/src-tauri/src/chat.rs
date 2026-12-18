@@ -5,10 +5,36 @@ use std::sync::OnceLock;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Action { Activate, Inbox, Contacts, Open, Messages, Send, Read, Archive, Block, Report, Reports }
+pub enum Action {
+    Activate, Inbox, Contacts, Open, Messages, Send, Read, Archive, Block, Report, Reports,
+    CreateGroup, GroupInfo, GroupMessages, GroupSend, GroupRead, GroupLeave,
+    ListenState, ListenAdd, ListenAction,
+}
 
 fn id(input: &Value, field: &str) -> Result<u64, String> {
     input[field].as_u64().filter(|id| *id > 0 && *id < (1u64 << 53)).ok_or_else(|| "invalid".into())
+}
+
+fn id_list(input: &Value, field: &str) -> Result<Vec<u64>, String> {
+    let values = input[field].as_array().filter(|items| !items.is_empty() && items.len() <= 9).ok_or("invalid")?;
+    let mut result = Vec::with_capacity(values.len());
+    for value in values {
+        let value = value.as_u64().filter(|id| *id > 0 && *id < (1u64 << 53)).ok_or("invalid")?;
+        if result.contains(&value) { return Err("invalid".into()); }
+        result.push(value);
+    }
+    Ok(result)
+}
+
+fn message_body(input: &Value) -> Result<Value, String> {
+    let text = input["text"].as_str().filter(|text| text.chars().count() <= 4000).ok_or("invalid")?;
+    let nonce = input["nonce"].as_str().filter(|nonce| nonce.len()==32 && nonce.bytes().all(|ch| ch.is_ascii_digit() || (b'a'..=b'f').contains(&ch))).ok_or("invalid")?;
+    let attachment = if input["attachment"].is_null() { Value::Null } else {
+        let raw=&input["attachment"];
+        let kind=raw["kind"].as_str().filter(|kind| matches!(*kind,"track"|"playlist")).ok_or("invalid")?;
+        json!({"kind":kind,"id":id(raw,"id")?})
+    };
+    Ok(json!({"text":text,"nonce":nonce,"attachment":attachment}))
 }
 
 fn request(action: Action, input: &Value) -> Result<(reqwest::Method, String, Option<Value>), String> {
@@ -31,20 +57,43 @@ fn request(action: Action, input: &Value) -> Result<(reqwest::Method, String, Op
         },
         Action::Send => {
             let thread = id(input,"threadId")?;
-            let text = input["text"].as_str().filter(|text| text.chars().count() <= 4000).ok_or("invalid")?;
-            let nonce = input["nonce"].as_str().filter(|nonce| nonce.len()==32 && nonce.bytes().all(|ch| ch.is_ascii_digit() || (b'a'..=b'f').contains(&ch))).ok_or("invalid")?;
-            let attachment = if input["attachment"].is_null() { Value::Null } else {
-                let raw=&input["attachment"];
-                let kind=raw["kind"].as_str().filter(|kind| matches!(*kind,"track"|"playlist")).ok_or("invalid")?;
-                json!({"kind":kind,"id":id(raw,"id")?})
-            };
-            post(format!("/v1/chat/threads/{thread}/messages"),json!({"text":text,"nonce":nonce,"attachment":attachment}))
+            post(format!("/v1/chat/threads/{thread}/messages"), message_body(input)?)
         },
         Action::Read => post(format!("/v1/chat/threads/{}/read",id(input,"threadId")?),json!({"through":id(input,"through")?})),
         Action::Archive => post(format!("/v1/chat/threads/{}/archive",id(input,"threadId")?),json!({})),
         Action::Report => {
             let reason=input["reason"].as_str().filter(|reason| matches!(*reason,"spam"|"harassment")).ok_or("invalid")?;
             post(format!("/v1/chat/threads/{}/report",id(input,"threadId")?),json!({"reason":reason}))
+        },
+        Action::CreateGroup => {
+            let name = input["name"].as_str().map(str::trim).filter(|name| !name.is_empty() && name.chars().count() <= 80).ok_or("invalid")?;
+            post("/v1/chat/groups".into(), json!({"name": name, "memberIds": id_list(input, "memberIds")?}))
+        },
+        Action::GroupInfo => get(&format!("/v1/chat/groups/{}", id(input,"groupId")?)),
+        Action::GroupMessages => {
+            let group = id(input,"groupId")?;
+            let before = input["before"].as_u64().unwrap_or(0);
+            let after = input["after"].as_u64().unwrap_or(0);
+            if before > 0 && after > 0 { return Err("invalid".into()); }
+            get(&format!("/v1/chat/groups/{group}/messages?before={before}&after={after}"))
+        },
+        Action::GroupSend => post(format!("/v1/chat/groups/{}/messages", id(input,"groupId")?), message_body(input)?),
+        Action::GroupRead => post(format!("/v1/chat/groups/{}/read", id(input,"groupId")?), json!({"through": id(input,"through")?})),
+        Action::GroupLeave => post(format!("/v1/chat/groups/{}/leave", id(input,"groupId")?), json!({})),
+        Action::ListenState => get(&format!("/v1/chat/groups/{}/listen", id(input,"groupId")?)),
+        Action::ListenAdd => post(format!("/v1/chat/groups/{}/listen/queue", id(input,"groupId")?), json!({"trackId": id(input,"trackId")?})),
+        Action::ListenAction => {
+            let group = id(input,"groupId")?;
+            let action = input["action"].as_str().filter(|action| matches!(*action, "play" | "pause" | "seek" | "next" | "jump")).ok_or("invalid")?;
+            let mut body = json!({"action": action});
+            if action == "seek" {
+                let position = input["positionMs"].as_u64().filter(|value| *value < (1u64 << 53)).ok_or("invalid")?;
+                body["positionMs"] = json!(position);
+            }
+            if action == "jump" {
+                body["itemId"] = json!(id(input,"itemId")?);
+            }
+            post(format!("/v1/chat/groups/{group}/listen/playback"), body)
         },
     }
 }
@@ -80,5 +129,13 @@ mod tests {
         assert_eq!(body.unwrap(),json!({"text":"Hello","nonce":"a".repeat(32),"attachment":{"kind":"track","id":7}}));
         assert!(request(Action::Open,&json!({"peerId":"../admin"})).is_err());
         assert!(request(Action::Messages,&json!({"threadId":1,"before":2,"after":3})).is_err());
+        let (_,path,body)=request(Action::CreateGroup,&json!({"name":" Crew ","memberIds":[2,3]})).unwrap();
+        assert_eq!(path,"/v1/chat/groups");
+        assert_eq!(body.unwrap(),json!({"name":"Crew","memberIds":[2,3]}));
+        let (_,path,body)=request(Action::ListenAction,&json!({"groupId":4,"action":"seek","positionMs":1200,"itemId":9})).unwrap();
+        assert_eq!(path,"/v1/chat/groups/4/listen/playback");
+        assert_eq!(body.unwrap(),json!({"action":"seek","positionMs":1200}));
+        assert!(request(Action::CreateGroup,&json!({"name":"x","memberIds":[2,2]})).is_err());
+        assert!(request(Action::ListenAction,&json!({"groupId":4,"action":"shuffle"})).is_err());
     }
 }

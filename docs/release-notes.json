@@ -1006,6 +1006,29 @@
           "Protected playback on Linux depends on the system WebKitGTK and is not yet verified on every distribution."
         ]
       }
+    },
+    {
+      "version": "1.0.0",
+      "ru": {
+        "title": "Новый дом, группы и совместное прослушивание",
+        "changes": [
+          "Главная обновлена: волна, моменты, быстрый доступ и полка с треками, релизами, артистами, плейлистами и альбомами.",
+          "В чатах появились группы и совместное прослушивание: у участников общая очередь, любой может добавлять треки и управлять воспроизведением, а синхронизация продолжает работать на других страницах приложения.",
+          "Настройки стали проще и современнее: меньше визуального шума, аккуратные поля, ползунки и переключатели, обновлённые разделы обновлений, резервных копий, музыкального вкуса и оформления.",
+          "Улучшены меню трека, управление громкостью, светлая тема, тексты песен, обложки и воспроизведение защищённых треков без чёрного экрана.",
+          "Добавлены удобные контекстные действия, кликабельные имена артистов в полке и рейлах, а также более заметные обложки и адаптивная вёрстка."
+        ]
+      },
+      "en": {
+        "title": "New Home, groups and listening together",
+        "changes": [
+          "Home has been redesigned with My Wave, Moments, quick access and a shelf for tracks, releases, artists, playlists and albums.",
+          "Chats now support groups and listening together: members share a queue, anyone can add tracks and control playback, and sync keeps working on other pages of the app.",
+          "Settings are simpler and more modern, with less visual noise, cleaner fields, sliders and switches, and refreshed updates, backup, musical taste and appearance sections.",
+          "Improved the track menu, volume control, light theme, lyrics, artwork and protected playback without a black screen.",
+          "Added convenient context actions, clickable artist names in the shelf and rails, and more polished artwork and responsive layouts."
+        ]
+      }
     }
   ]
 }

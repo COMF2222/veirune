@@ -1,12 +1,21 @@
 export type ChatPerson = { id: number; username: string; avatarUrl: string | null; permalinkUrl: string | null }
-export type ChatAttachment = { id: number; kind: 'track' | 'playlist'; title: string; artist: string; url: string; artworkUrl: string | null; album: boolean }
-export type ChatMessage = { id: number; threadId: number; senderId: number; text: string; attachment: ChatAttachment | null; nonce: string; createdAt: number }
-export type Conversation = { id: number; peer: ChatPerson; lastMessage: ChatMessage | null; unread: number; blocked: boolean }
+export type ChatAttachment = { id: number; kind: 'track' | 'playlist'; title: string; artist: string; url: string; artworkUrl: string | null; album: boolean; durationMs?: number }
+export type ChatMessage = { id: number; threadId: number; senderId: number; text: string; attachment: ChatAttachment | null; nonce: string; createdAt: number; sender?: ChatPerson | null }
+export type ChatThreadKind = 'direct' | 'group'
+export type Conversation = { id: number; kind?: ChatThreadKind; peer?: ChatPerson | null; title?: string; ownerId?: number; memberCount?: number; lastMessage: ChatMessage | null; unread: number; blocked: boolean }
 export type ChatInbox = { conversations: Conversation[]; unread: number; meId: number }
 export type ChatContacts = { contacts: ChatPerson[]; blocked: ChatPerson[]; degraded: boolean }
-export type ChatPage = { messages: ChatMessage[]; hasMore: boolean; peerReadId: number; peer: ChatPerson; blocked: boolean; canSend: boolean }
-export type ChatAction = 'activate' | 'inbox' | 'contacts' | 'open' | 'messages' | 'send' | 'read' | 'archive' | 'block' | 'report' | 'reports'
-export type ChatDraft = { id: number; kind: 'track' | 'playlist'; title: string }
+export type ChatGroup = { id: number; kind: 'group'; title: string; ownerId: number; createdAt: number; members: ChatPerson[]; memberCount: number }
+export type ChatPage = { messages: ChatMessage[]; hasMore: boolean; peerReadId: number; peer?: ChatPerson | null; blocked?: boolean; canSend: boolean; kind?: ChatThreadKind; group?: ChatGroup }
+export type ChatListenTrack = ChatAttachment & { durationMs?: number }
+export type ChatQueueItem = { id: number; track: ChatListenTrack; addedBy: ChatPerson | null; addedAt: number }
+export type ChatListenState = { groupId: number; active: boolean; current: ChatListenTrack | null; positionMs: number; isPlaying: boolean; updatedAt: number; revision: number; queue: ChatQueueItem[]; serverNow: number }
+export type ChatAction = 'activate' | 'inbox' | 'contacts' | 'open' | 'messages' | 'send' | 'read' | 'archive' | 'block' | 'report' | 'reports' | 'create_group' | 'group_info' | 'group_messages' | 'group_send' | 'group_read' | 'group_leave' | 'listen_state' | 'listen_add' | 'listen_action'
+export type ChatDraft = { id: number; kind: 'track' | 'playlist'; title: string; artworkUrl?: string | null; artist?: string; url?: string; album?: boolean }
+
+export function chatThreadKey(kind: ChatThreadKind, id: number): string {
+  return `${kind}:${id}`
+}
 
 export function mergeChatMessages(current: ChatMessage[], received: ChatMessage[]): ChatMessage[] {
   return [...new Map([...current, ...received].map(message => [message.id, message])).values()].sort((a, b) => a.id - b.id)
@@ -45,6 +54,9 @@ export function chatError(cause: unknown, english: boolean): string {
     private_attachment: ['Можно отправлять только публичные треки и плейлисты.', 'Only public tracks and playlists can be shared.'],
     upgrade_backend: ['Чаты ещё не доступны на сервере. Попробуй позже.', 'Chat is not available on the server yet. Try again later.'],
     not_found: ['Диалог не найден.', 'Conversation not found.'],
+    conflict: ['Сообщение уже отправлено.', 'This message was already sent.'],
+    group_full: ['В группе слишком много участников.', 'This group is full.'],
+    inactive: ['Сначала открой чаты, чтобы создать группу.', 'Open chat once to enable groups.'],
     invalid: ['Проверь текст сообщения и попробуй ещё раз.', 'Check your message and try again.'],
   }
   return messages[code]?.[english ? 1 : 0] || (english ? 'Could not connect. Try again.' : 'Не удалось подключиться. Попробуй ещё раз.')

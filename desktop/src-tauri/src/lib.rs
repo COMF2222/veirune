@@ -106,6 +106,45 @@ struct AppState {
     wave_session: Arc<Mutex<Option<WaveSession>>>,
 }
 
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct WaveFilters {
+    genre: Option<String>,
+    language: Option<String>,
+    hide_liked: bool,
+}
+
+impl WaveFilters {
+    fn is_active(&self) -> bool {
+        self.hide_liked
+            || self.genre.as_deref().is_some_and(|genre| !genre.trim().is_empty())
+            || self.language.as_deref().is_some_and(|language| language != "all")
+    }
+
+    fn matches(&self, track: &Track, liked_ids: &std::collections::HashSet<u64>) -> bool {
+        if self.hide_liked && liked_ids.contains(&track.id) {
+            return false;
+        }
+        if let Some(genre) = self.genre.as_deref().map(str::trim).filter(|genre| !genre.is_empty()) {
+            let expected = genre.to_lowercase();
+            if !track.genre.as_deref().unwrap_or("").to_lowercase().contains(&expected) {
+                return false;
+            }
+        }
+        let language = self.language.as_deref().unwrap_or("all");
+        if language != "all" {
+            let sample = format!("{} {}", track.title, track.artist());
+            let has_cyrillic = sample.chars().any(|ch| matches!(ch, '\u{0400}'..='\u{04FF}'));
+            let has_latin = sample.chars().any(|ch| ch.is_ascii_alphabetic());
+            let actual = if has_cyrillic { "ru" } else if has_latin { "en" } else { "other" };
+            if actual != language {
+                return false;
+            }
+        }
+        true
+    }
+}
+
 #[derive(Clone)]
 struct WaveSession {
     station: Option<String>,
@@ -118,6 +157,7 @@ struct WaveSession {
     variation: u32,
     busy: bool,
     last_attempt: Option<std::time::Instant>,
+    filters: WaveFilters,
 }
 
 #[derive(Clone, Copy)]
@@ -189,9 +229,11 @@ fn append_wave_tracks(
             Ok(tracks) => wave.with_dislike_filter(|dislikes| {
                 let queued: std::collections::HashSet<_> = player.state.lock().queue.iter()
                     .map(|track| track.id).collect();
+                let filters = session.filters.clone();
+                let liked_ids: std::collections::HashSet<_> = session.likes.iter().map(|track| track.id).collect();
                 let mut fresh = Vec::new();
                 for track in tracks {
-                    if dislikes.rejects(&track) { continue; }
+                    if dislikes.rejects(&track) || !filters.matches(&track, &liked_ids) { continue; }
                     if queued.contains(&track.id) || session.seen.contains(&track.id) { continue; }
                     let identity = wave::track_identity(&track);
                     if session.seen_identities.iter().any(|previous| wave::same_recording(previous, &identity)) { continue; }
@@ -234,6 +276,7 @@ fn wave_refill_rechecks_dislikes_added_after_generation_started() {
         likes: vec![tracks[0].clone()], seen: std::collections::HashSet::from([tracks[0].id]),
         seen_identities: vec![wave::track_identity(&tracks[0])],
         started_at, variation: 0, busy: true, last_attempt: Some(started_at),
+        filters: WaveFilters::default(),
     })));
     let engine = wave::Engine::new(dir.path().join("wave.json"));
     let pending_result = Ok(vec![tracks[1].clone(), tracks[2].clone()]);
@@ -263,6 +306,7 @@ fn disabling_autoplay_discards_an_in_flight_continuation() {
         likes: vec![tracks[0].clone()], seen: std::collections::HashSet::from([tracks[0].id]),
         seen_identities: vec![wave::track_identity(&tracks[0])],
         started_at, variation: 0, busy: true, last_attempt: Some(started_at),
+        filters: WaveFilters::default(),
     })));
     *player.autoplay.lock() = false;
     let engine = wave::Engine::new(dir.path().join("wave.json"));
@@ -510,6 +554,7 @@ impl AppState {
                         variation: (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() / 60) as u32,
                         busy: false,
                         last_attempt: None,
+                        filters: WaveFilters::default(),
                     }
                 })
             })
@@ -761,6 +806,11 @@ fn shared_catalogue_lists_keep_the_json_array_contract() {
 }
 
 #[tauri::command]
+fn web_playback_state(state: tauri::State<'_, AppState>) -> Option<player::WebPlaybackView> {
+    state.player.as_ref().and_then(|player| player.web_view())
+}
+
+#[tauri::command]
 fn web_playback_report(state: tauri::State<'_, AppState>, generation: u64, event: String, position_ms: u64, seek_revision: Option<u64>) {
     if matches!(event.as_str(),"ready"|"progress"|"playing"|"blocked"|"ended"|"failed"|"rate_limited") {
         if let Some(player) = &state.player { player.web_report(generation,&event,position_ms,seek_revision); }
@@ -876,20 +926,35 @@ async fn my_wave(
     state: tauri::State<'_, AppState>,
     liked_tracks: Vec<Track>,
     variation: u32,
+    filters: Option<WaveFilters>,
 ) -> Result<Vec<Track>, String> {
     if !feedback_account_ready(&state) { return Err("Personal data is loading; try again shortly".into()); }
     let variation = state.wave.next_variation(variation);
+    let filters = filters.unwrap_or_default();
+    let liked_ids: std::collections::HashSet<u64> = liked_tracks.iter().map(|track| track.id).collect();
     let engine = state.wave.clone();
     // Ranking and saving the opening history must not stall the UI thread.
     let (liked_tracks, seed) = tokio::task::spawn_blocking(move || {
         let seed = wave::first_seed(&engine, &liked_tracks, variation);
         (liked_tracks, seed)
     }).await.map_err(|error| error.to_string())?;
-    let (seed, prepared) = if let Some(seed) = seed { (seed, None) } else {
-        // Strict modes may have no suitable local opening. Find an unheard or
-        // mood-matched opening instead of falling back to a prohibited repeat.
-        let generated = wave::generate(state.client.clone(), &state.wave, liked_tracks.clone(), variation,
-            &Default::default(), &[]).await?;
+    let quick_filtered: Vec<Track> = wave::quick_wave(&state.wave, &liked_tracks, variation)
+        .into_iter()
+        .filter(|track| filters.matches(track, &liked_ids))
+        .collect();
+    let selected_seed = if filters.is_active() {
+        quick_filtered.first().cloned().or_else(|| seed.filter(|seed| filters.matches(seed, &liked_ids)))
+    } else {
+        seed.or_else(|| quick_filtered.first().cloned())
+    };
+    let (seed, prepared) = if let Some(seed) = selected_seed { (seed, None) } else {
+        // Strict modes and wave filters may have no suitable local opening.
+        // Generate matching tracks instead of falling back to a prohibited repeat.
+        let generated: Vec<Track> = wave::generate(state.client.clone(), &state.wave, liked_tracks.clone(), variation,
+            &Default::default(), &[]).await?
+            .into_iter()
+            .filter(|track| filters.matches(track, &liked_ids))
+            .collect();
         (generated.first().cloned().ok_or("No tracks match this wave mode yet")?, Some(generated))
     };
     let player = state.player()?.clone();
@@ -907,24 +972,73 @@ async fn my_wave(
                 likes: liked_tracks.clone(), seen: std::collections::HashSet::from([seed.id]),
                 seen_identities: vec![wave::track_identity(&seed)],
                 started_at, variation: variation.wrapping_add(1), busy: true, last_attempt: Some(started_at),
+                filters: filters.clone(),
             });
             Ok(())
         })?;
     }
     state.persist_station(None);
     state.persist_wave_active(true);
-    let client = state.client.clone();
-    let wave = state.wave.clone();
-    let wave_session = state.wave_session.clone();
-    let avoid = std::collections::HashSet::from([seed.id]);
-    let avoid_identities = vec![wave::track_identity(&seed)];
-    state.rt.spawn(async move {
-        let generated = if let Some(prepared) = prepared { Ok(prepared.into_iter().skip(1).collect()) } else {
-            wave::generate(client, &wave, liked_tracks, variation.wrapping_add(1), &avoid, &avoid_identities).await
-        };
-        append_wave_tracks(&player, &wave, &wave_session, started_at, generated);
-    });
+    if let Some(prepared) = prepared {
+        append_wave_tracks(&player, &state.wave, &state.wave_session, started_at, Ok(prepared.into_iter().skip(1).collect()));
+        return Ok(vec![seed]);
+    }
+    let quick_count = quick_filtered.len();
+    if !quick_filtered.is_empty() {
+        append_wave_tracks(&player, &state.wave, &state.wave_session, started_at, Ok(quick_filtered));
+    } else {
+        let mut session = state.wave_session.lock();
+        if let Some(session) = session.as_mut().filter(|session| session.started_at == started_at) {
+            session.busy = false;
+        }
+    }
+    if quick_count < 6 {
+        let client = state.client.clone();
+        let wave = state.wave.clone();
+        let wave_session = state.wave_session.clone();
+        let avoid = std::collections::HashSet::from([seed.id]);
+        let avoid_identities = vec![wave::track_identity(&seed)];
+        state.rt.spawn(async move {
+            let generated = wave::generate(client, &wave, liked_tracks, variation.wrapping_add(1), &avoid, &avoid_identities).await;
+            append_wave_tracks(&player, &wave, &wave_session, started_at, generated);
+        });
+    }
     Ok(vec![seed])
+}
+
+#[tauri::command]
+async fn wave_preview(
+    state: tauri::State<'_, AppState>,
+    liked_tracks: Vec<Track>,
+    variation: u32,
+    filters: Option<WaveFilters>,
+) -> Result<Vec<Track>, String> {
+    if !feedback_account_ready(&state) { return Err("Personal data is loading; try again shortly".into()); }
+    let variation = state.wave.next_variation(variation);
+    let filters = filters.unwrap_or_default();
+    let liked_ids: std::collections::HashSet<u64> = liked_tracks.iter().map(|track| track.id).collect();
+    let quick: Vec<Track> = wave::quick_wave(&state.wave, &liked_tracks, variation)
+        .into_iter()
+        .filter(|track| filters.matches(track, &liked_ids))
+        .take(30)
+        .collect();
+    if quick.len() >= 4 {
+        return Ok(quick);
+    }
+    let avoid = std::collections::HashSet::from_iter(quick.iter().map(|track| track.id));
+    let avoid_identities: Vec<_> = quick.iter().map(wave::track_identity).collect();
+    let generated = wave::generate(
+        state.client.clone(),
+        &state.wave,
+        liked_tracks,
+        variation,
+        &avoid,
+        &avoid_identities,
+    ).await?;
+    let mut tracks = quick;
+    tracks.extend(generated.into_iter().filter(|track| filters.matches(track, &liked_ids)));
+    tracks.truncate(30);
+    Ok(tracks)
 }
 
 #[tauri::command]
@@ -947,7 +1061,7 @@ async fn start_station(state: tauri::State<'_, AppState>, tracks: Vec<Track>, ki
             *session = Some(WaveSession { station: Some(kind.clone()), continuation: false,
                 manual_ids: Default::default(), likes: seeds.clone(),
                 seen: std::collections::HashSet::from([seed.id]), seen_identities: vec![wave::track_identity(&seed)],
-                started_at, variation: 0, busy: true, last_attempt: Some(started_at) });
+                started_at, variation: 0, busy: true, last_attempt: Some(started_at), filters: Default::default() });
             Ok(())
         }).map_err(str::to_string)?;
     }
@@ -1041,6 +1155,41 @@ fn clear_offline_tracks() -> Result<(), String> {
 async fn image_data(state: tauri::State<'_, AppState>, url: String) -> Result<String, String> {
     let relay = state.client.relay_credentials().await.map_err(|error| error.to_string())?;
     state.image_cache.image_source(url, relay).await
+}
+
+#[tauri::command]
+async fn save_artwork(
+    state: tauri::State<'_, AppState>,
+    url: String,
+    path: String,
+) -> Result<(), String> {
+    if path.trim().is_empty() {
+        return Err("Choose where to save the artwork".into());
+    }
+    let relay = state.client.relay_credentials().await.map_err(|error| error.to_string())?;
+    let source = state.image_cache.image_source(url, relay).await?;
+    tokio::task::spawn_blocking(move || {
+        let bytes = if let Some(encoded) = source.strip_prefix("data:") {
+            let (_, body) = encoded.split_once(',').ok_or("Invalid image data")?;
+            use base64::Engine as _;
+            base64::engine::general_purpose::STANDARD
+                .decode(body)
+                .map_err(|error| error.to_string())?
+        } else {
+            let metadata = std::fs::metadata(&source).map_err(|error| error.to_string())?;
+            if !metadata.is_file() || metadata.len() > 16 * 1024 * 1024 {
+                return Err("Image is too large".into());
+            }
+            std::fs::read(&source).map_err(|error| error.to_string())?
+        };
+        let destination = std::path::Path::new(&path);
+        if let Some(parent) = destination.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        }
+        std::fs::write(destination, bytes).map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[derive(Serialize)]
@@ -2218,6 +2367,8 @@ fn transport(
             }
         },
         "toggle" => player.play_pause(),
+        "play" => player.play(),
+        "pause" => player.pause(),
         "next" => {
             player.next();
         }
@@ -2298,7 +2449,7 @@ fn play_tracks(
         let manual_ids = if recommended.unwrap_or(false) { Default::default() } else { seen.clone() };
         *session = Some(WaveSession { station: None, continuation:true, manual_ids, likes:seed_tracks,
             seen, seen_identities, started_at:std::time::Instant::now(),variation:state.wave.next_variation(0),
-            busy:false,last_attempt:None });
+            busy:false,last_attempt:None, filters: Default::default() });
     }
     Ok(())
 }
@@ -3712,6 +3863,30 @@ pub fn run() {
                 }
             });
             app.manage(AppState::new()?);
+            {
+                let playback_url = tauri::WebviewUrl::App(std::path::PathBuf::from("playback.html"));
+                let mut builder = tauri::WebviewWindowBuilder::new(app, "playback", playback_url)
+                    .title("Veirune playback")
+                    .position(-32000.0, -32000.0)
+                    .visible(true)
+                    .shadow(false)
+                    .decorations(false)
+                    .skip_taskbar(true)
+                    .focused(false)
+                    .resizable(false)
+                    .inner_size(320.0, 240.0);
+                #[cfg(windows)]
+                {
+                    let data_dir = app.path().app_local_data_dir()?.join("playback-webview");
+                    std::fs::create_dir_all(&data_dir)?;
+                    builder = builder
+                        .additional_browser_args("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion,IntensiveWakeUpThrottling --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --autoplay-policy=no-user-gesture-required")
+                        .data_directory(data_dir);
+                }
+                if let Err(error) = builder.build() {
+                    log::warn!("Could not create playback webview: {error}");
+                }
+            }
             // Only this generated artwork directory is exposed, not the
             // account database, credentials, audio cache or arbitrary files.
             app.asset_protocol_scope().allow_directory(app.state::<AppState>().image_cache.directory(), false)?;
@@ -3888,8 +4063,10 @@ pub fn run() {
             my_profile,
             take_pending_link,
             player_state,
+            web_playback_state,
             web_playback_report,
             image_data,
+            save_artwork,
             waveform_samples,
             offline_tracks,
             offline_capacity,
@@ -3899,6 +4076,7 @@ pub fn run() {
             problem_report,
             save_problem_report,
             my_wave,
+            wave_preview,
             start_station,
             wave_dislike,
             wave_disliked,

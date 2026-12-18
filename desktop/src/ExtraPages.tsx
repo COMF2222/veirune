@@ -1,7 +1,7 @@
-import { libraryCollections } from './types'
-import { useEffect, useState } from 'react'
+import { libraryCollections, soundcloudImageAt } from './types'
+import { useEffect, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Heart, MessageCircle, MapPin, Music2, Play, Repeat2, Send, Shuffle } from 'lucide-react'
+import { AudioLines, Bookmark, ChartColumn, CheckCheck, ChevronRight, Clock3, Disc3, Heart, ListMusic, MessageCircle, MapPin, Music2, Play, Repeat2, Send, Shuffle, Sparkles, Users } from 'lucide-react'
 import { api } from './api'
 import { StationButton } from './StationButton'
 import { DislikedTracks } from './TrackFeedback'
@@ -9,6 +9,11 @@ import { ShareButton } from './ShareButton'
 import { ChatProfileButton } from './ChatPages'
 import { Artwork, DetailActions, Empty, LibraryPlaylists, LibraryTracks, PlaylistCards, SectionTitle, Status, TrackRows, type LibraryView } from './App'
 import { useApp } from './store'
+import { useSuperlikes } from './superlikes'
+import { Rail } from './Rail'
+import { freshReleasesForDisplay } from './freshReleases'
+import { useRecentPlays } from './recentPlays'
+import { openTrackContextMenu } from './TrackMenu'
 import { RemoteImage } from './RemoteImage'
 import { shuffleTracks } from './shuffle'
 import { GenreCarousel } from './GenreCarousel'
@@ -171,10 +176,11 @@ export function RepostsPage() {
   return <div className="page-content"><SectionTitle title={english ? 'My reposts' : 'Мои репосты'} subtitle={english ? 'Music you shared' : 'Музыка, которой ты поделился'} /><Status value={tracks}>{items => <TrackRows tracks={items} />}</Status><SectionTitle title={english ? 'Playlists' : 'Плейлисты'} /><Status value={lists}>{items => <PlaylistCards playlists={items} />}</Status></div>
 }
 
-export function LibraryExtra({ tab, filter, view }: { tab: 'liked_playlists' | 'albums' | 'uploads' | 'stations' | 'history'; filter: string; view: LibraryView }) {
+export function LibraryExtra({ tab, filter, view }: { tab: 'superlikes' | 'liked_playlists' | 'albums' | 'uploads' | 'stations' | 'history'; filter: string; view: LibraryView }) {
   const { data: settings } = useQuery({ queryKey: ['settings'], queryFn: api.settings })
   const english = settings?.language === 'English'
   const t = (ru: string, en: string) => english ? en : ru
+  const superlikes = useSuperlikes(s => s.items)
   const { data: liked } = useRemote(['playlists', 'liked'], () => api.playlists('liked'), tab === 'liked_playlists' || tab === 'albums')
   const { data: mine } = useRemote(['playlists', 'mine'], () => api.playlists('mine'), tab === 'albums')
   const { data: uploads } = useRemote(['tracks', 'uploads'], () => api.tracks('uploads'), tab === 'uploads')
@@ -185,6 +191,7 @@ export function LibraryExtra({ tab, filter, view }: { tab: 'liked_playlists' | '
   const station = async (track: Track) => {
     try { await api.station([track], 'track'); await queryClient.invalidateQueries({ queryKey: ['player'] }) } catch (cause) { setError(String(cause)) }
   }
+  if (tab === 'superlikes') return <LibraryTracks tracks={superlikes.map(entry => entry.track)} filter={filter} view={view} />
   if (tab === 'liked_playlists') return <Status value={liked}>{items => <LibraryPlaylists playlists={items.filter(item => !isAlbum(item))} filter={filter} view={view} />}</Status>
   if (tab === 'albums') return <Status value={libraryCollections([liked, mine], true)}>{items => <LibraryPlaylists playlists={items} filter={filter} view={view} />}</Status>
   if (tab === 'uploads') return <><UploadForm /><SectionTitle title={t('Загруженные треки', 'Uploaded tracks')} /><Status value={uploads}>{items => <LibraryTracks tracks={items} filter={filter} view={view} />}</Status></>
@@ -193,38 +200,480 @@ export function LibraryExtra({ tab, filter, view }: { tab: 'liked_playlists' | '
   return <><p className="muted">{t('Выбери трек: после него будут играть похожие записи.', 'Choose a track; similar music will follow.')}</p>{error && <p className="error-text">{error}</p>}{seeds.length ? <div className="cards">{seeds.map(track => <button className="card" key={track.id} onClick={() => void station(track)}><Artwork item={track} size="card" /><strong>{track.title}</strong><small>{artist(track)} · {t('Станция', 'Station')}</small></button>)}</div> : <Empty message={t('Пока нет отправной точки', 'No starting track yet')} detail={t('Послушай или сохрани трек, чтобы начать станцию.', 'Play or save a track to start a station.')} />}</>
 }
 
+function libraryGreeting(hour: number, name: string, english: boolean) {
+  if (english) {
+    if (hour < 5) return `Good night, ${name}`
+    if (hour < 12) return `Good morning, ${name}`
+    if (hour < 18) return `Good afternoon, ${name}`
+    return `Good evening, ${name}`
+  }
+  if (hour < 5) return `Доброй ночи, ${name}`
+  if (hour < 12) return `Доброе утро, ${name}`
+  if (hour < 18) return `Добрый день, ${name}`
+  return `Добрый вечер, ${name}`
+}
+
+const SOUNDPRINT_GRADIENTS = [
+  'linear-gradient(180deg, #d79c64, #7e522d)',
+  'linear-gradient(180deg, #d35c6b, #7d2838)',
+  'linear-gradient(180deg, #b858c6, #5f246f)',
+  'linear-gradient(180deg, #a7be49, #54661e)',
+  'linear-gradient(180deg, #4f8de6, #244880)',
+]
+
 export function LibraryOverview() {
   const { data: settings } = useQuery({ queryKey: ['settings'], queryFn: api.settings })
   const english = settings?.language === 'English'
   const t = (ru: string, en: string) => english ? en : ru
-  const { data: likes } = useRemote(['tracks', 'likes'], () => api.tracks('likes'))
+  const queryClient = useQueryClient()
+  const [selectedGenre, setSelectedGenre] = useState<string | null>(null)
+  const [shuffleBusy, setShuffleBusy] = useState(false)
+
+  const { data: likes } = useRemote(['tracks', 'likes', undefined, undefined], () => api.tracks('likes'))
   const { data: history } = useRemote(['tracks', 'history'], () => api.tracks('history'))
   const { data: lists } = useRemote(['playlists', 'mine'], () => api.playlists('mine'))
   const { data: saved } = useRemote(['playlists', 'liked'], () => api.playlists('liked'))
   const { data: following } = useRemote(['following'], api.following)
   const { data: fresh } = useRemote(['tracks', 'following'], () => api.tracks('following'))
   const { data: me } = useRemote(['my-profile'], api.myProfile)
+  const { data: stats } = useQuery({ queryKey: ['listening-statistics'], queryFn: api.listeningStatistics, staleTime: 30_000 })
+  const superlikes = useSuperlikes(s => s.items)
+  const seenReleaseIds = useSuperlikes(s => s.seenReleaseIds)
+  const recentPlays = useRecentPlays()
+  const followedIds = useMemo(
+    () => following?.status === 'ready' && following.data.length ? new Set(following.data.map(user => user.id)) : null,
+    [following],
+  )
+  const allFreshTracks = useMemo(
+    () => freshReleasesForDisplay(fresh?.status === 'ready' ? fresh.data : [], followedIds, api.preview),
+    [fresh, followedIds],
+  )
+  useEffect(() => {
+    if (!allFreshTracks.length) return
+    useSuperlikes.getState().markSidebarReleasesSeen(allFreshTracks.map(track => track.id))
+  }, [allFreshTracks])
+
   const tracks = likes?.status === 'ready' ? likes.data : []
-  const genres = Object.entries(tracks.reduce<Record<string, number>>((counts, track) => { const genre = track.genre?.trim(); if (genre) counts[genre] = (counts[genre] || 0) + 1; return counts }, {})).sort((a, b) => b[1] - a[1]).slice(0, 7)
-  const total = genres.reduce((sum, [, count]) => sum + count, 0)
-  const savedLists = saved?.status === 'ready' ? saved.data : []
-  const ownLists = lists?.status === 'ready' ? lists.data : []
+  const genreCounts = Object.entries(
+    tracks.reduce<Record<string, number>>((counts, track) => {
+      const genre = track.genre?.trim()
+      if (genre) counts[genre] = (counts[genre] || 0) + 1
+      return counts
+    }, {}),
+  )
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 5)
+  const totalGenreCount = Math.max(1, genreCounts.reduce((sum, [, count]) => sum + count, 0))
+
+  const filterByGenre = (genre?: string | null) => !selectedGenre || (genre?.trim() || '') === selectedGenre
+  const savedLists = (saved?.status === 'ready' ? saved.data : []).filter(item => filterByGenre(item.genre))
+  const ownLists = (lists?.status === 'ready' ? lists.data : []).filter(item => filterByGenre(item.genre))
   const albums = savedLists.filter(isAlbum)
   const savedPlaylists = savedLists.filter(item => !isAlbum(item))
   const ownPlaylists = ownLists.filter(item => !isAlbum(item))
-  const open = (tab: 'tracks' | 'playlists' | 'albums' | 'artists' | 'history') => useApp.getState().setLibraryTab(tab)
-  return <>
-    {me?.status === 'ready' && <button className="library-identity" onClick={() => useApp.getState().openArtist(me.data.id, me.data.username)}>{me.data.avatar_url ? <RemoteImage src={me.data.avatar_url} pixels={160} alt="" /> : <span>{me.data.username.slice(0, 1).toUpperCase()}</span>}<span><small>{t('Твоя медиатека', 'Your library')}</small><strong>{me.data.username}</strong></span><span className="library-identity-action">{t('Открыть профиль', 'Open profile')} →</span></button>}
-    <div className="library-stats"><button onClick={() => open('tracks')}><strong>{likes?.status === 'ready' ? tracks.length : '—'}</strong><span>{t('Любимых треков', 'Liked tracks')}</span></button><button onClick={() => open('playlists')}><strong>{saved?.status === 'ready' && lists?.status === 'ready' ? new Set([...savedPlaylists, ...ownPlaylists].map(item => item.id)).size : '—'}</strong><span>{t('Плейлистов', 'Playlists')}</span></button><button onClick={() => open('albums')}><strong>{saved?.status === 'ready' ? albums.length : '—'}</strong><span>{t('Сохранённых альбомов', 'Saved albums')}</span></button></div>
-    {fresh?.status === 'ready' && fresh.data.length > 0 && <><SectionTitle title={t('Новое от подписок', 'From your artists')} subtitle={t('Свежие треки авторов, которых ты слушаешь', 'New tracks from artists you follow')} /><TrackRows tracks={fresh.data.slice(0, 8)} /></>}
-    <SectionTitle title={t('Недавно слушал', 'Recently played')} action={t('Вся история', 'History')} onAction={() => open('history')} /><Status value={history}>{items => <TrackRows tracks={items.slice(0, 8)} />}</Status>
-    <SectionTitle title={t('Твой саундпринт', 'Your soundprint')} subtitle={t('Жанры любимой музыки', 'Genres in your likes')} />{genres.length ? <><div className="soundprint-lane">{genres.map(([genre, count], index) => <span key={genre} style={{ width: `${100 * count / total}%`, background: `hsl(${18 + index * 34} 75% ${55 + index % 2 * 9}%)` }} title={`${genre}: ${count}`} />)}</div><div className="soundprint-tags">{genres.map(([genre, count]) => <span key={genre}>{genre} <b>{count}</b></span>)}</div></> : likes?.status === 'ready' ? <Empty message={t('Саундпринт появится после лайков', 'Your soundprint will appear after you like tracks')} /> : null}
-    {ownPlaylists.length > 0 && <><SectionTitle title={t('Мои плейлисты', 'My playlists')} action={t('Все плейлисты', 'All playlists')} onAction={() => open('playlists')} /><PlaylistCards playlists={ownPlaylists.slice(0, 5)} /></>}
-    {savedPlaylists.length > 0 && <><SectionTitle title={t('Сохранённые плейлисты', 'Saved playlists')} action={t('Все плейлисты', 'All playlists')} onAction={() => open('playlists')} /><PlaylistCards playlists={savedPlaylists.slice(0, 5)} /></>}
-    {albums.length > 0 && <><SectionTitle title={t('Сохранённые альбомы', 'Saved albums')} action={t('Все альбомы', 'All albums')} onAction={() => open('albums')} /><PlaylistCards playlists={albums.slice(0, 5)} /></>}
-    {following?.status === 'ready' && following.data.length > 0 && <><SectionTitle title={t('Подписки', 'Following')} action={t('Все авторы', 'All artists')} onAction={() => open('artists')} /><People users={following.data.slice(0, 10)} /></>}
-    {tracks.length > 0 && <><SectionTitle title={t('Любимые треки', 'Liked tracks')} action={t('Все лайки', 'All likes')} onAction={() => open('tracks')} /><TrackRows tracks={tracks.slice(0, 8)} /></>}
-  </>
+  const freshTracks = allFreshTracks.slice(0, 3).filter(item => filterByGenre(item.genre))
+  const backendHistory = history?.status === 'ready' ? history.data : []
+  const mergedHistory = [...new Map([...recentPlays.map(entry => entry.track), ...backendHistory].map(track => [track.id, track])).values()]
+  const historyTracks = mergedHistory.filter(item => filterByGenre(item.genre))
+  const filteredLikes = tracks.filter(item => filterByGenre(item.genre))
+  const superlikedTracks = superlikes.map(s => s.track).filter(item => filterByGenre(item.genre))
+  const unheardCount = freshTracks.filter(item => !seenReleaseIds.includes(item.id)).length
+  const followedUsers = following?.status === 'ready' ? following.data : []
+
+  const open = (tab: 'tracks' | 'superlikes' | 'playlists' | 'liked_playlists' | 'albums' | 'artists' | 'history') =>
+    useApp.getState().setLibraryTab(tab)
+
+  const playYourSound = async () => {
+    const pool = filteredLikes.length ? filteredLikes : tracks
+    if (!pool.length || shuffleBusy) return
+    setShuffleBusy(true)
+    try {
+      await api.play(shuffleTracks(pool), 0)
+      await queryClient.invalidateQueries({ queryKey: ['player'] })
+    } finally {
+      setShuffleBusy(false)
+    }
+  }
+
+  const totalStatsMs = stats?.totals.ms || 0
+  const totalStatsHours = Math.floor(totalStatsMs / 3600000)
+  const totalStatsMins = Math.floor((totalStatsMs % 3600000) / 60000)
+  const topArtistName = stats?.artists?.[0]?.name
+
+  return <div className="v-library-hub">
+    {/* Masthead + Soundprint Hero */}
+    <section className="v-lib-masthead">
+      <div className="v-lib-masthead-top">
+        <button
+          type="button"
+          className="v-lib-avatar"
+          onClick={() => me?.status === 'ready' && useApp.getState().openArtist(me.data.id, me.data.username)}
+        >
+          {me?.status === 'ready' && me.data.avatar_url ? (
+            <RemoteImage src={soundcloudImageAt(me.data.avatar_url, 200)} pixels={200} alt="" />
+          ) : (
+            <Music2 size={28} />
+          )}
+        </button>
+        <div className="v-lib-greeting">
+          <small>{t('БИБЛИОТЕКА', 'LIBRARY')}</small>
+          <h1>{libraryGreeting(new Date().getHours(), me?.status === 'ready' ? me.data.username : 'Veirune', english)}</h1>
+        </div>
+        <button
+          type="button"
+          className="v-lib-play-cta"
+          disabled={!tracks.length || shuffleBusy}
+          onClick={() => void playYourSound()}
+        >
+          <Shuffle size={16} />
+          <span>{t('Играть твой звук', 'Play your sound')}</span>
+        </button>
+      </div>
+
+      {genreCounts.length > 0 && (
+        <div className="v-soundprint-block">
+          <div className="v-soundprint-label">
+            <span className="v-soundprint-heading"><AudioLines size={14} /> {t('ТВОЙ ЗВУКОВОЙ ОТПЕЧАТОК', 'YOUR SOUNDPRINT')}</span>
+            {selectedGenre && (
+              <button type="button" className="text-button" onClick={() => setSelectedGenre(null)}>
+                {selectedGenre} ×
+              </button>
+            )}
+          </div>
+          <div className="v-soundprint-bars">
+            {genreCounts.map(([genre, count], idx) => {
+              const pct = Math.round((count / totalGenreCount) * 100)
+              const heightPct = Math.round(32 + (count / genreCounts[0][1]) * 68)
+              const active = selectedGenre === genre
+              return (
+                <button
+                  key={genre}
+                  type="button"
+                  title={`${genre} · ${pct}%`}
+                  className={`v-soundprint-col ${active ? 'is-selected' : ''} ${selectedGenre && !active ? 'is-dimmed' : ''}`}
+                  onClick={() => setSelectedGenre(current => current === genre ? null : genre)}
+                >
+                  <span className="v-soundprint-bar-track" aria-hidden="true">
+                    <span
+                      className="v-soundprint-bar"
+                      style={{ height: `${heightPct}%`, background: SOUNDPRINT_GRADIENTS[idx % SOUNDPRINT_GRADIENTS.length] }}
+                    />
+                  </span>
+                  <strong>{genre}</strong>
+                  <small>{pct}%</small>
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      )}
+    </section>
+
+    {/* Fresh from following */}
+    {freshTracks.length > 0 && (
+      <section className="v-lib-section">
+        <div className="v-lib-section-head">
+          <div className="v-lib-section-title">
+            <Sparkles size={15} />
+            <h2>{t('Свежее от подписок', 'Fresh from following')}</h2>
+            {unheardCount > 0 && <span className="v-tab-badge">{unheardCount}</span>}
+          </div>
+          <div className="v-lib-section-actions">
+            <button
+              type="button"
+              className="v-lib-orange-btn"
+              onClick={() =>
+                void api.play(freshTracks, 0).then(() => queryClient.invalidateQueries({ queryKey: ['player'] }))
+              }
+            >
+              <Play size={13} fill="currentColor" />
+              <span>{t('Слушать все', 'Listen all')}</span>
+            </button>
+            {unheardCount > 0 && (
+              <button
+                type="button"
+                className="v-round-btn"
+                title={t('Отметить прослушанным', 'Mark as heard')}
+                onClick={() => useSuperlikes.getState().markReleasesHeard(freshTracks.map(item => item.id))}
+              >
+                <CheckCheck size={14} />
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="v-fresh-featured" onClick={() => void api.play(freshTracks, 0).then(() => queryClient.invalidateQueries({ queryKey: ['player'] }))} onContextMenu={event => openTrackContextMenu(freshTracks[0], event)}>
+          <div className="v-fresh-featured-art">
+            <Artwork item={freshTracks[0]} size="card" />
+          </div>
+          <div className="v-fresh-featured-copy">
+            <div className="v-fresh-badges">
+              <span className="v-fresh-pill">{t('НОВОЕ', 'NEW')}</span>
+              <small>{freshTracks[0].genre || t('Свежий релиз', 'Fresh release')}</small>
+            </div>
+            <strong>{freshTracks[0].title}</strong>
+            <small>{artist(freshTracks[0])}</small>
+          </div>
+        </div>
+
+        {freshTracks.length > 1 && (
+        <div className="v-fresh-list">
+            {freshTracks.slice(1, 3).map((item, idx) => (
+              <button
+                key={item.id}
+                type="button"
+                className="v-fresh-row"
+                onClick={() => void api.play(freshTracks, idx + 1).then(() => queryClient.invalidateQueries({ queryKey: ['player'] }))}
+                onContextMenu={event => openTrackContextMenu(item, event)}
+              >
+                <Artwork item={item} size="row" />
+                <span>
+                  <strong>{item.title}</strong>
+                  <small>{artist(item)}</small>
+                </span>
+                <small className="v-fresh-time">{duration(item.full_duration_ms || item.duration)}</small>
+              </button>
+            ))}
+          </div>
+        )}
+      </section>
+    )}
+
+    {/* Continue listening rail */}
+    {historyTracks.length > 0 && (
+      <LibRail
+        icon={<Clock3 size={15} />}
+        title={t('Продолжить', 'Continue')}
+        onAll={() => open('history')}
+        english={english}
+      >
+        {historyTracks.map((track, idx) => (
+          <LibTrackCard
+            key={track.id}
+            track={track}
+            onPlay={() => void api.play(historyTracks, idx).then(() => queryClient.invalidateQueries({ queryKey: ['player'] }))}
+          />
+        ))}
+      </LibRail>
+    )}
+
+    {/* Recap teaser */}
+    <button type="button" className="v-lib-recap" onClick={() => useApp.getState().setPage('statistics')}>
+      <span className="v-lib-recap-icon"><ChartColumn size={18} /></span>
+      <span className="v-lib-recap-copy">
+        <strong>{t('Твой месяц в музыке', 'Your month in music')}</strong>
+        <small>
+          {stats?.totals.plays || 0} {t('прослушиваний', 'plays')} · {totalStatsHours} {t('ч', 'h')} {totalStatsMins} {t('мин', 'min')}
+          {topArtistName ? ` · ${t('чаще всего', 'top artist')}: ${topArtistName}` : ''}
+        </small>
+      </span>
+      <ChevronRight size={17} />
+    </button>
+
+    {/* Your playlists */}
+    {ownPlaylists.length > 0 && (
+      <LibRail
+        icon={<ListMusic size={15} />}
+        title={t('Ваши плейлисты', 'Your playlists')}
+        count={ownPlaylists.length}
+        onAll={() => open('playlists')}
+        english={english}
+      >
+        {ownPlaylists.map(list => (
+          <LibPlaylistCard key={list.id} list={list} english={english} />
+        ))}
+      </LibRail>
+    )}
+
+    {/* Liked playlists */}
+    {savedPlaylists.length > 0 && (
+      <LibRail
+        icon={<Bookmark size={15} />}
+        title={t('Любимые плейлисты', 'Liked playlists')}
+        count={savedPlaylists.length}
+        onAll={() => open('liked_playlists')}
+        english={english}
+      >
+        {savedPlaylists.map(list => (
+          <LibPlaylistCard key={list.id} list={list} english={english} />
+        ))}
+      </LibRail>
+    )}
+
+    {/* Liked albums */}
+    {albums.length > 0 && (
+      <LibRail
+        icon={<Disc3 size={15} />}
+        title={t('Любимые альбомы', 'Liked albums')}
+        count={albums.length}
+        onAll={() => open('albums')}
+        english={english}
+      >
+        {albums.map(list => (
+          <LibPlaylistCard key={list.id} list={list} english={english} />
+        ))}
+      </LibRail>
+    )}
+
+    {/* Artists */}
+    {followedUsers.length > 0 && !selectedGenre && (
+      <LibRail
+        icon={<Users size={15} />}
+        title={t('Артисты', 'Artists')}
+        count={followedUsers.length}
+        onAll={() => open('artists')}
+        english={english}
+      >
+        {followedUsers.map(user => (
+          <button
+            key={user.id}
+            type="button"
+            className="v-lib-artist-card"
+            onClick={() => useApp.getState().openArtist(user.id, user.username)}
+          >
+            <span className="v-lib-artist-avatar">
+              {user.avatar_url ? (
+                <RemoteImage src={soundcloudImageAt(user.avatar_url, 200)} pixels={200} alt="" loading="lazy" />
+              ) : (
+                user.username.slice(0, 1).toUpperCase()
+              )}
+            </span>
+            <strong>{user.username}</strong>
+          </button>
+        ))}
+      </LibRail>
+    )}
+
+    {/* Liked tracks */}
+    {filteredLikes.length > 0 && (
+      <LibRail
+        icon={<Heart size={15} />}
+        title={t('Любимые треки', 'Liked tracks')}
+        count={filteredLikes.length}
+        onAll={() => open('tracks')}
+        english={english}
+      >
+        {filteredLikes.map((track, idx) => (
+          <LibTrackCard
+            key={track.id}
+            track={track}
+            onPlay={() => void api.play(filteredLikes, idx).then(() => queryClient.invalidateQueries({ queryKey: ['player'] }))}
+          />
+        ))}
+      </LibRail>
+    )}
+
+    {/* Superlikes rail */}
+    {superlikedTracks.length > 0 && (
+      <LibRail
+        icon={<Sparkles size={15} />}
+        title={t('Суперлайки', 'Superlikes')}
+        count={superlikedTracks.length}
+        onAll={() => open('superlikes')}
+        english={english}
+      >
+        {superlikedTracks.map((track, idx) => (
+          <LibTrackCard
+            key={track.id}
+            track={track}
+            onPlay={() => void api.play(superlikedTracks, idx).then(() => queryClient.invalidateQueries({ queryKey: ['player'] }))}
+          />
+        ))}
+      </LibRail>
+    )}
+  </div>
+}
+
+function LibRail({
+  icon,
+  title,
+  count,
+  onAll,
+  english,
+  children,
+}: {
+  icon: React.ReactNode
+  title: string
+  count?: number
+  onAll: () => void
+  english: boolean
+  children: React.ReactNode
+}) {
+  return (
+    <section className="v-lib-section">
+      <div className="v-lib-section-head">
+        <div className="v-lib-section-title">
+          {icon}
+          <h2>{title}</h2>
+          {count != null && <span className="v-lib-count">{count}</span>}
+        </div>
+        <button type="button" className="v-lib-all" onClick={onAll}>
+          <span>{english ? 'All' : 'Все'}</span>
+          <ChevronRight size={14} />
+        </button>
+      </div>
+      <Rail className="v-lib-rail" english={english}>{children}</Rail>
+    </section>
+  )
+}
+
+function LibTrackCard({ track, onPlay }: { track: Track; onPlay: () => void }) {
+  return (
+    <article
+      className="v-lib-card"
+      onContextMenu={event => openTrackContextMenu(track, event)}
+    >
+      <button type="button" className="v-lib-card-open" onClick={onPlay}>
+        <div className="v-lib-card-art">
+          <Artwork item={track} size="card" />
+          <span className="v-card-play">
+            <Play size={16} fill="currentColor" />
+          </span>
+        </div>
+        <strong>{track.title}</strong>
+      </button>
+      {track.user?.id ? (
+        <button
+          type="button"
+          className="v-lib-card-artist"
+          onClick={() => useApp.getState().openArtist(track.user!.id, track.user!.username)}
+        >
+          {artist(track)}
+        </button>
+      ) : (
+        <small>{artist(track)}</small>
+      )}
+    </article>
+  )
+}
+
+function LibPlaylistCard({ list, english }: { list: Playlist; english: boolean }) {
+  return (
+    <article className="v-lib-card">
+      <button
+        type="button"
+        className="v-lib-card-open"
+        onClick={() => useApp.getState().openPlaylist(list.id, list.title)}
+      >
+        <div className="v-lib-card-art">
+          <Artwork item={list} size="card" />
+          {list.track_count != null && <span className="v-card-count">{list.track_count}</span>}
+        </div>
+        <strong>{list.title}</strong>
+      </button>
+      {list.user?.id ? (
+        <button
+          type="button"
+          className="v-lib-card-artist"
+          onClick={() => useApp.getState().openArtist(list.user!.id, list.user!.username)}
+        >
+          {list.user.username}
+        </button>
+      ) : (
+        <small>{english ? 'Playlist' : 'Плейлист'}</small>
+      )}
+    </article>
+  )
 }
 
 export function CatalogPage() {

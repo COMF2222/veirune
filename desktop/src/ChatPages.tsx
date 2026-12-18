@@ -2,16 +2,23 @@ import './chat.css'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import * as Dialog from '@radix-ui/react-dialog'
-import { Archive, ArrowLeft, Ban, CheckCheck, Flag, LoaderCircle, MessageCircle, Music2, Play, Plus, Send, X } from 'lucide-react'
+import { Archive, ArrowLeft, Ban, CheckCheck, ChevronDown, ChevronUp, Flag, Headphones, LoaderCircle, LogOut, MessageCircle, Music2, Pause, Play, Plus, Send, SkipForward, Users, X } from 'lucide-react'
 import { api } from './api'
 import { useApp } from './store'
 import { useChat } from './chatStore'
-import { chatActivationInterval, chatError, chatTextParts, mergeChatMessages, messageNonce, type ChatAttachment, type ChatContacts, type ChatInbox, type ChatMessage, type ChatPage, type ChatPerson } from './chatTypes'
+import { chatActivationInterval, chatError, chatTextParts, chatThreadKey, mergeChatMessages, messageNonce, type ChatAttachment, type ChatContacts, type ChatGroup, type ChatInbox, type ChatListenState, type ChatMessage, type ChatPage, type ChatPerson, type ChatThreadKind, type Conversation } from './chatTypes'
 import { SoundCloudShareButton } from './ShareButton'
 import { RemoteImage } from './RemoteImage'
 import { artist, type Track } from './types'
 
 const emptyDraft = { text: '', attachment: null, nonce: null }
+
+function formatClock(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000))
+  const minutes = Math.floor(total / 60)
+  const seconds = total % 60
+  return `${minutes}:${String(seconds).padStart(2, '0')}`
+}
 
 export function useChatSession() {
   const { data: connection } = useQuery({ queryKey: ['connection'], queryFn: api.connection })
@@ -25,7 +32,8 @@ export function useChatSession() {
   return { id, ready: enabled && id > 0 && activation.data?.id === id, error: activation.error, enabled }
 }
 
-function Avatar({ person }: { person: ChatPerson }) {
+function Avatar({ person, group = false }: { person?: ChatPerson | null; group?: boolean }) {
+  if (group || !person) return <span className="chat-avatar chat-group-avatar"><Users size={17} /></span>
   return <span className="chat-avatar">{person.avatarUrl ? <RemoteImage src={person.avatarUrl} pixels={100} alt="" /> : person.username.slice(0, 1).toUpperCase()}</span>
 }
 
@@ -42,7 +50,7 @@ export function ChatSidebarButton({ english }: { english: boolean }) {
     }
   }, [session.id, queryClient])
   const { data } = useQuery({ queryKey: ['chat', session.id, 'inbox'], queryFn: () => api.chat<ChatInbox>('inbox'), enabled: session.ready, retry: 1, refetchInterval: () => document.visibilityState === 'visible' ? page === 'messages' ? false : 15_000 : false })
-  return <button className={`nav-item ${page === 'messages' ? 'active' : ''}`} title={english ? 'Messages' : 'Сообщения'} onClick={() => setPage('messages')}><MessageCircle size={19} /><span>{english ? 'Messages' : 'Сообщения'}</span>{!!data?.unread && <small className="chat-badge">{data.unread > 99 ? '99+' : data.unread}</small>}</button>
+  return <button className={`nav-item ${page === 'messages' ? 'active' : ''}`} title={english ? 'Chats' : 'Чаты'} onClick={() => setPage('messages')}><MessageCircle size={19} /><span>{english ? 'Chats' : 'Чаты'}</span>{!!data?.unread && <small className="chat-badge">{data.unread > 99 ? '99+' : data.unread}</small>}</button>
 }
 
 export function ChatProfileButton({ id, english }: { id: number; english: boolean }) {
@@ -56,7 +64,7 @@ export function ChatProfileButton({ id, english }: { id: number; english: boolea
     try {
       const thread = await api.chat<{ id: number }>('open', { peerId: id })
       if (useChat.getState().ownerId !== session.id) return
-      useChat.getState().select(thread.id); useApp.getState().setPage('messages')
+      useChat.getState().select(thread.id, 'direct'); useApp.getState().setPage('messages')
     } catch (cause) { setError(chatError(cause, english)) } finally { setBusy(false) }
   }
   return <><button className="secondary-button" disabled={busy} onClick={() => void open()}><MessageCircle size={16} />{english ? 'Message' : 'Написать'}</button>{error && <p role="alert" className="error-text">{error}</p>}</>
@@ -76,8 +84,8 @@ export function FastcloudShareDialog() {
     try {
       const thread = await api.chat<{ id: number }>('open', { peerId: peer.id })
       if (useChat.getState().ownerId !== session.id || useChat.getState().share !== item) return
-      useChat.getState().edit(thread.id, { attachment: item, nonce: null })
-      useChat.getState().select(thread.id); useChat.getState().sharing(null); useApp.getState().setPage('messages')
+      useChat.getState().edit(chatThreadKey('direct', thread.id), { attachment: item, nonce: null })
+      useChat.getState().select(thread.id, 'direct'); useChat.getState().sharing(null); useApp.getState().setPage('messages')
     } catch (cause) { setIssue(chatError(cause, !!english)) } finally { setBusy(false) }
   }
   const t = (ru: string, en: string) => english ? en : ru
@@ -130,62 +138,157 @@ function MusicCard({ item, english }: { item: ChatAttachment; english: boolean }
   return <div className="chat-music-card"><button className="chat-music-open" onClick={open}>{item.artworkUrl ? <RemoteImage src={item.artworkUrl} pixels={100} alt="" /> : <span className="chat-music-art"><Music2 size={24} /></span>}<span><small>{item.kind === 'track' ? english ? 'TRACK' : 'ТРЕК' : item.album ? english ? 'ALBUM' : 'АЛЬБОМ' : english ? 'PLAYLIST' : 'ПЛЕЙЛИСТ'}</small><strong>{item.title}</strong><small>{item.artist}</small></span></button><button className="icon-button" disabled={busy} aria-label={english ? `Play ${item.title}` : `Слушать ${item.title}`} onClick={() => void play()}>{busy ? <LoaderCircle className="spin" size={18} /> : <Play size={18} />}</button>{error && <p role="alert">{error}</p>}</div>
 }
 
+function GroupListenSection({ groupId, sessionId, english, onOpenPicker }: { groupId: number; sessionId: number; english: boolean; onOpenPicker: () => void }) {
+  const t = (ru: string, en: string) => english ? en : ru
+  const queryClient = useQueryClient()
+  const [open, setOpen] = useState(false)
+  const autoOpened = useRef(false)
+  const [busy, setBusy] = useState(false)
+  const [issue, setIssue] = useState('')
+  const listenGroupId = useChat(state => state.listenGroupId)
+  const ignoredGroupId = useChat(state => state.listenIgnoredGroupId)
+  const listen = useQuery({
+    queryKey: ['chat', sessionId, 'listen', groupId],
+    queryFn: () => api.chat<ChatListenState>('listen_state', { groupId }),
+    enabled: sessionId > 0 && groupId > 0,
+    retry: false,
+    refetchInterval: query => query.state.error ? false : document.visibilityState === 'visible' ? 1500 : false,
+  })
+  const state = listen.data
+
+  useEffect(() => {
+    setOpen(false); autoOpened.current = false; setIssue('')
+  }, [groupId, sessionId])
+
+  useEffect(() => {
+    if (state?.active && !autoOpened.current) { autoOpened.current = true; setOpen(true) }
+  }, [state?.active])
+
+  useEffect(() => {
+    if (state?.active && ignoredGroupId !== groupId && useChat.getState().listenGroupId !== groupId) {
+      useChat.getState().setListenGroup(groupId)
+    }
+  }, [state?.active, ignoredGroupId, groupId])
+
+  const connected = listenGroupId === groupId
+  const refresh = async () => { await queryClient.invalidateQueries({ queryKey: ['chat', sessionId, 'listen', groupId] }) }
+  const action = async (name: 'play' | 'pause' | 'next' | 'seek' | 'jump', extra: Record<string, unknown> = {}) => {
+    if (busy) return
+    setBusy(true); setIssue('')
+    try {
+      await api.chat('listen_action', { groupId, action: name, ...extra })
+      await refresh()
+    } catch (cause) { setIssue(chatError(cause, english)) } finally { setBusy(false) }
+  }
+
+  const current = state?.current || null
+  const active = !!state?.active
+  const unavailable = !!listen.error
+  return <section className={`chat-listen ${open ? 'is-open' : ''}`}>
+    <button type="button" className="chat-listen-bar" onClick={() => setOpen(value => !value)} aria-expanded={open}>
+      <span className={`chat-listen-icon ${active && connected ? 'is-live' : ''}`}><Headphones size={16} /></span>
+      <span className="chat-listen-summary">
+        <strong>{active ? t('Слушаем вместе', 'Listening together') : t('Слушать вместе', 'Listen together')}</strong>
+        <small>{unavailable ? t('Обнови сервер, чтобы включить общий плеер', 'Update the server to enable the shared player') : current ? `${current.title} · ${current.artist}` : t('Общая очередь для всей группы', 'Shared queue for the whole group')}</small>
+      </span>
+      {active && <span className="chat-listen-live">{!connected ? t('Отключено', 'Disconnected') : state?.isPlaying ? t('Играет', 'Playing') : t('Пауза', 'Paused')}</span>}
+      {open ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+    </button>
+    {open && <div className="chat-listen-panel">
+      {unavailable && <p className="chat-listen-error" role="alert">{t('Сервер ещё не поддерживает совместное прослушивание. Обнови backend Veirune.', 'The server does not support listening together yet. Update the Veirune backend.')}</p>}
+      {!unavailable && <>
+        <div className="chat-listen-now">
+          {current ? <>
+            <span className="chat-listen-art">{current.artworkUrl ? <RemoteImage src={current.artworkUrl} pixels={120} alt="" /> : <Music2 size={20} />}</span>
+            <span className="chat-listen-meta"><strong>{current.title}</strong><small>{current.artist}</small></span>
+            <span className="chat-listen-time">{formatClock(state?.positionMs || 0)}{(current.durationMs || 0) > 0 ? ` / ${formatClock(current.durationMs || 0)}` : ''}</span>
+            <div className="chat-listen-controls">
+              <button type="button" className="icon-button chat-listen-play" disabled={busy} aria-label={state?.isPlaying ? t('Пауза', 'Pause') : t('Играть', 'Play')} onClick={() => void action(state?.isPlaying ? 'pause' : 'play')}>{state?.isPlaying ? <Pause size={17} /> : <Play size={17} />}</button>
+              <button type="button" className="icon-button" disabled={busy} aria-label={t('Следующий трек', 'Next track')} onClick={() => void action('next')}><SkipForward size={17} /></button>
+            </div>
+          </> : <div className="chat-listen-empty"><Headphones size={18} /><span>{t('Добавь первый трек — он включится у всех участников.', 'Add the first track and it will start for everyone.')}</span></div>}
+        </div>
+        {!!state?.queue.length && <ol className="chat-listen-queue">
+          {state.queue.map((item, index) => <li key={item.id}>
+            <button type="button" className="chat-listen-queue-play" disabled={busy} title={t('Включить сейчас', 'Play now')} onClick={() => void action('jump', { itemId: item.id })}><Play size={13} /></button>
+            <span className="chat-listen-queue-art">{item.track.artworkUrl ? <RemoteImage src={item.track.artworkUrl} pixels={80} alt="" /> : <Music2 size={14} />}</span>
+            <span className="chat-listen-queue-meta"><strong>{item.track.title}</strong><small>{item.track.artist}{item.addedBy ? ` · ${t('добавил', 'added by')} ${item.addedBy.username}` : ''}</small></span>
+            <span className="chat-listen-queue-index">{index + 1}</span>
+          </li>)}
+        </ol>}
+        <div className="chat-listen-actions">
+          <button type="button" className="secondary-button" disabled={!state || busy} onClick={onOpenPicker}><Plus size={15} /> {t('Добавить трек в очередь', 'Add track to queue')}</button>
+          {active && (connected
+            ? <button type="button" className="secondary-button" onClick={() => { useChat.getState().setListenGroup(null); useChat.getState().setListenIgnoredGroup(groupId) }}><LogOut size={14} /> {t('Отключиться', 'Disconnect')}</button>
+            : <button type="button" className="secondary-button" onClick={() => { useChat.getState().setListenIgnoredGroup(null); useChat.getState().setListenGroup(groupId) }}><Headphones size={14} /> {t('Подключиться к плееру', 'Join player')}</button>)}
+          <span>{t('Управлять и добавлять треки может любой участник группы. Музыка продолжает синхронизироваться на других страницах.', 'Anyone in the group can add tracks and control playback. Music keeps syncing on other pages.')}</span>
+        </div>
+      </>}
+      {issue && <p className="chat-listen-error" role="alert">{issue}</p>}
+    </div>}
+  </section>
+}
+
 export function MessagesPage() {
   const session = useChatSession()
   const { data: settings } = useQuery({ queryKey: ['settings'], queryFn: api.settings })
   const english = settings?.language === 'English'
   const t = (ru: string, en: string) => english ? en : ru
-  const threadId = useChat(state => state.threadId), drafts = useChat(state => state.drafts)
-  const draft = threadId ? drafts[threadId] || emptyDraft : emptyDraft
+  const threadId = useChat(state => state.threadId), threadKind = useChat(state => state.threadKind), drafts = useChat(state => state.drafts)
+  const activeKey = threadId ? chatThreadKey(threadKind, threadId) : ''
+  const draft = activeKey ? drafts[activeKey] || emptyDraft : emptyDraft
   const queryClient = useQueryClient()
   const inbox = useQuery({ queryKey: ['chat', session.id, 'inbox'], queryFn: () => api.chat<ChatInbox>('inbox'), enabled: session.ready, refetchInterval: () => document.visibilityState === 'visible' ? 3000 : false, retry: 1 })
   const contacts = useQuery({ queryKey: ['chat', session.id, 'contacts'], queryFn: () => api.chat<ChatContacts>('contacts'), enabled: session.ready, refetchInterval: 60_000, staleTime: 30_000, retry: 1 })
   const [search, setSearch] = useState(''), [issue, setIssue] = useState(''), [sending, setSending] = useState(false), [olderBusy, setOlderBusy] = useState(false)
-  const [musicOpen, setMusicOpen] = useState(false), [reportOpen, setReportOpen] = useState(false)
-  const [feed, setFeed] = useState<{ owner: number; thread: number | null; rows: ChatMessage[]; hasOlder: boolean }>({ owner: 0, thread: null, rows: [], hasOlder: false })
-  const cursor = useRef({ owner: 0, thread: null as number | null, after: 0 })
+  const [musicMode, setMusicMode] = useState<'attach' | 'queue' | null>(null), [reportOpen, setReportOpen] = useState(false)
+  const [groupOpen, setGroupOpen] = useState(false), [groupName, setGroupName] = useState(''), [groupMembers, setGroupMembers] = useState<number[]>([]), [groupBusy, setGroupBusy] = useState(false), [groupIssue, setGroupIssue] = useState('')
+  const [feed, setFeed] = useState<{ owner: number; thread: string | null; rows: ChatMessage[]; hasOlder: boolean }>({ owner: 0, thread: null, rows: [], hasOlder: false })
+  const cursor = useRef({ owner: 0, thread: null as string | null, after: 0 })
   const scroller = useRef<HTMLDivElement>(null), stick = useRef(true), prepend = useRef<number | null>(null)
   const read = useRef(0)
   const composer = useRef<HTMLTextAreaElement>(null), composerFocusPending = useRef(true)
-  const page = useQuery({ queryKey: ['chat', session.id, 'messages', threadId], enabled: session.ready && !!threadId, retry: 1,
+  const page = useQuery({ queryKey: ['chat', session.id, 'messages', activeKey], enabled: session.ready && !!threadId && !!activeKey, retry: 1,
     queryFn: async () => {
-      const after = cursor.current.owner === session.id && cursor.current.thread === threadId ? cursor.current.after : 0
-      return { page: await api.chat<ChatPage>('messages', { threadId, after }), initial: after === 0, owner: session.id, thread: threadId }
+      const after = cursor.current.owner === session.id && cursor.current.thread === activeKey ? cursor.current.after : 0
+      const result = threadKind === 'group'
+        ? await api.chat<ChatPage>('group_messages', { groupId: threadId, after })
+        : await api.chat<ChatPage>('messages', { threadId, after })
+      return { page: result, initial: after === 0, owner: session.id, thread: activeKey }
     }, refetchInterval: () => document.visibilityState === 'visible' ? 3000 : false })
-  useEffect(() => { composerFocusPending.current = true }, [threadId, session.id])
+  useEffect(() => { composerFocusPending.current = true }, [activeKey, session.id])
   useEffect(() => {
-    if (!composerFocusPending.current || !threadId || !session.ready || !page.data?.page.canSend || sending || musicOpen || reportOpen) return
+    if (!composerFocusPending.current || !activeKey || !session.ready || !page.data?.page.canSend || sending || musicMode !== null || reportOpen || groupOpen) return
     const frame = requestAnimationFrame(() => {
       const element = composer.current
       if (!element || element.disabled || document.visibilityState !== 'visible') return
       composerFocusPending.current = false
-      // A user who started typing in search while the conversation loaded
-      // keeps that focus. Polling never takes focus back from another control.
       const focused = document.activeElement
       if (focused !== element && focused?.matches('input, textarea, [contenteditable="true"]')) return
       element.focus({ preventScroll: true })
     })
     return () => cancelAnimationFrame(frame)
-  }, [threadId, session.id, session.ready, page.data?.page.canSend, sending, musicOpen, reportOpen])
-  useEffect(() => { setIssue(''); stick.current = true; read.current = 0 }, [threadId, session.id])
+  }, [activeKey, session.id, session.ready, page.data?.page.canSend, sending, musicMode, reportOpen, groupOpen])
+  useEffect(() => { setIssue(''); stick.current = true; read.current = 0 }, [activeKey, session.id])
   useEffect(() => { setSending(false); setOlderBusy(false) }, [session.id])
   useEffect(() => {
     const received = page.data
-    if (!received || received.thread !== threadId || received.owner !== session.id) return
+    if (!received || received.thread !== activeKey || received.owner !== session.id) return
     setFeed(previous => {
-      const same = previous.owner === session.id && previous.thread === threadId
+      const same = previous.owner === session.id && previous.thread === activeKey
       const rows = mergeChatMessages(same ? previous.rows : [], received.page.messages)
-      const previousCursor = cursor.current.owner === session.id && cursor.current.thread === threadId ? cursor.current.after : 0
-      cursor.current = { owner: session.id, thread: threadId, after: Math.max(previousCursor, received.page.messages.at(-1)?.id || 0) }
-      return { owner: session.id, thread: threadId, rows, hasOlder: received.initial ? received.page.hasMore : same && previous.hasOlder }
+      const previousCursor = cursor.current.owner === session.id && cursor.current.thread === activeKey ? cursor.current.after : 0
+      cursor.current = { owner: session.id, thread: activeKey, after: Math.max(previousCursor, received.page.messages.at(-1)?.id || 0) }
+      return { owner: session.id, thread: activeKey, rows, hasOlder: received.initial ? received.page.hasMore : same && previous.hasOlder }
     })
-  }, [page.data, session.id, threadId])
-  const rows = feed.owner === session.id && feed.thread === threadId ? feed.rows : []
+  }, [page.data, session.id, activeKey])
+  const rows = feed.owner === session.id && feed.thread === activeKey ? feed.rows : []
   const markRead = () => {
-    const last = cursor.current.owner === session.id && cursor.current.thread === threadId ? cursor.current.after : 0
+    const last = cursor.current.owner === session.id && cursor.current.thread === activeKey ? cursor.current.after : 0
     if (!threadId || !last || last <= read.current || !stick.current || document.visibilityState !== 'visible' || !document.hasFocus()) return
     read.current = last
-    void api.chat('read', { threadId, through: last }).then(() => queryClient.invalidateQueries({ queryKey: ['chat', session.id, 'inbox'] })).catch(() => { read.current = 0 })
+    const request = threadKind === 'group' ? api.chat('group_read', { groupId: threadId, through: last }) : api.chat('read', { threadId, through: last })
+    void request.then(() => queryClient.invalidateQueries({ queryKey: ['chat', session.id, 'inbox'] })).catch(() => { read.current = 0 })
   }
   useLayoutEffect(() => {
     const element = scroller.current
@@ -194,45 +297,52 @@ export function MessagesPage() {
     else if (stick.current) element.scrollTop = element.scrollHeight
     markRead()
   }, [rows])
-  useEffect(() => { window.addEventListener('focus', markRead); return () => window.removeEventListener('focus', markRead) }, [rows, threadId, session.id])
-  const peer = page.data?.page.peer || inbox.data?.conversations.find(item => item.id === threadId)?.peer
-  const selfBlocked = !!peer && contacts.data?.blocked.some(item => item.id === peer.id)
-  const invalidate = () => Promise.all(['inbox', 'messages', 'contacts'].map(section => queryClient.invalidateQueries({ queryKey: ['chat', session.id, section] })))
-  const selectConversation = (next: number) => {
-    const same = useChat.getState().threadId === next
-    useChat.getState().select(next)
+  useEffect(() => { window.addEventListener('focus', markRead); return () => window.removeEventListener('focus', markRead) }, [rows, activeKey, session.id])
+  const conversation = inbox.data?.conversations.find(item => item.id === threadId && (item.kind || 'direct') === threadKind)
+  const peer = page.data?.page.peer || conversation?.peer || null
+  const group: ChatGroup | null = threadKind === 'group' && threadId ? page.data?.page.group || (conversation ? { id: conversation.id, kind: 'group', title: conversation.title || t('Группа', 'Group'), ownerId: conversation.ownerId || 0, createdAt: 0, members: [], memberCount: conversation.memberCount || 0 } : null) : null
+  const selfBlocked = !!peer && !!contacts.data?.blocked.some(item => item.id === peer.id)
+  const invalidate = () => Promise.all(['inbox', 'messages', 'contacts', 'listen'].map(section => queryClient.invalidateQueries({ queryKey: ['chat', session.id, section] })))
+  const selectConversation = (next: number, kind: ChatThreadKind = 'direct') => {
+    const same = useChat.getState().threadId === next && useChat.getState().threadKind === kind
+    useChat.getState().select(next, kind)
     if (same) composer.current?.focus({ preventScroll: true })
   }
   const choose = async (person: ChatPerson) => {
     setIssue('')
-    try { const next = await api.chat<{ id: number }>('open', { peerId: person.id }); if (useChat.getState().ownerId !== session.id) return; selectConversation(next.id); await invalidate() }
+    try { const next = await api.chat<{ id: number }>('open', { peerId: person.id }); if (useChat.getState().ownerId !== session.id) return; selectConversation(next.id, 'direct'); await invalidate() }
     catch (cause) { setIssue(chatError(cause, !!english)) }
   }
   const send = async () => {
-    if (!threadId || sending || !page.data?.page.canSend || (!draft.text.trim() && !draft.attachment)) return
-    const target = threadId, snapshot = { ...draft, nonce: draft.nonce || messageNonce() }
-    useChat.getState().edit(target, { nonce: snapshot.nonce }); setSending(true); setIssue('')
+    if (!threadId || !activeKey || sending || !page.data?.page.canSend || (!draft.text.trim() && !draft.attachment)) return
+    const targetId = threadId, targetKind = threadKind, targetKey = activeKey, snapshot = { ...draft, nonce: draft.nonce || messageNonce() }
+    useChat.getState().edit(targetKey, { nonce: snapshot.nonce }); setSending(true); setIssue('')
     try {
-      const message = await api.chat<ChatMessage>('send', { threadId: target, text: snapshot.text, nonce: snapshot.nonce, attachment: snapshot.attachment ? { kind: snapshot.attachment.kind, id: snapshot.attachment.id } : null })
+      const attachment = snapshot.attachment ? { kind: snapshot.attachment.kind, id: snapshot.attachment.id } : null
+      const message = targetKind === 'group'
+        ? await api.chat<ChatMessage>('group_send', { groupId: targetId, text: snapshot.text, nonce: snapshot.nonce, attachment })
+        : await api.chat<ChatMessage>('send', { threadId: targetId, text: snapshot.text, nonce: snapshot.nonce, attachment })
       if (useChat.getState().ownerId !== session.id) return
-      if (useChat.getState().drafts[target]?.nonce === snapshot.nonce) useChat.getState().edit(target, { text: '', attachment: null, nonce: null })
+      if (useChat.getState().drafts[targetKey]?.nonce === snapshot.nonce) useChat.getState().edit(targetKey, { text: '', attachment: null, nonce: null })
       stick.current = true
-      setFeed(previous => previous.thread === target && previous.owner === session.id ? { ...previous, rows: mergeChatMessages(previous.rows, [message]) } : previous)
+      setFeed(previous => previous.thread === targetKey && previous.owner === session.id ? { ...previous, rows: mergeChatMessages(previous.rows, [message]) } : previous)
       await invalidate()
     } catch (cause) { setIssue(chatError(cause, !!english)) } finally {
-      if (useChat.getState().ownerId === session.id && useChat.getState().threadId === target) composerFocusPending.current = true
+      if (useChat.getState().ownerId === session.id && useChat.getState().threadId === targetId && useChat.getState().threadKind === targetKind) composerFocusPending.current = true
       setSending(false)
     }
   }
   const older = async () => {
-    if (!threadId || !rows.length || olderBusy) return
+    if (!threadId || !activeKey || !rows.length || olderBusy) return
     setOlderBusy(true)
-    const target = threadId
+    const targetId = threadId, targetKind = threadKind, targetKey = activeKey
     try {
-      const result = await api.chat<ChatPage>('messages', { threadId: target, before: rows[0].id })
-      if (useChat.getState().ownerId !== session.id || useChat.getState().threadId !== target) return
+      const result = targetKind === 'group'
+        ? await api.chat<ChatPage>('group_messages', { groupId: targetId, before: rows[0].id })
+        : await api.chat<ChatPage>('messages', { threadId: targetId, before: rows[0].id })
+      if (useChat.getState().ownerId !== session.id || chatThreadKey(useChat.getState().threadKind, useChat.getState().threadId || 0) !== targetKey) return
       prepend.current = scroller.current?.scrollHeight || 0
-      setFeed(previous => previous.thread === target ? { ...previous, rows: mergeChatMessages(previous.rows, result.messages), hasOlder: result.hasMore } : previous)
+      setFeed(previous => previous.thread === targetKey ? { ...previous, rows: mergeChatMessages(previous.rows, result.messages), hasOlder: result.hasMore } : previous)
     } catch (cause) { setIssue(chatError(cause, !!english)) } finally { setOlderBusy(false) }
   }
   const action = async (type: 'archive' | 'block' | 'report', reason?: string) => {
@@ -244,30 +354,134 @@ export function MessagesPage() {
       setReportOpen(false); await invalidate()
     } catch (cause) { setIssue(chatError(cause, !!english)) }
   }
-  const active = threadId && session.ready
-  const visibleConversations = (inbox.data?.conversations || []).filter(item => item.peer.username.toLocaleLowerCase().includes(search.toLocaleLowerCase()))
+  const leaveGroup = async () => {
+    if (!threadId || threadKind !== 'group') return
+    if (!window.confirm(t('Выйти из группы? История группы останется у остальных участников.', 'Leave the group? Other members will keep the group history.'))) return
+    try {
+      await api.chat('group_leave', { groupId: threadId })
+      if (useChat.getState().ownerId !== session.id) return
+      if (useChat.getState().listenGroupId === threadId) useChat.getState().setListenGroup(null)
+      if (useChat.getState().listenIgnoredGroupId === threadId) useChat.getState().setListenIgnoredGroup(null)
+      useChat.getState().select(null)
+      await invalidate()
+    } catch (cause) { setIssue(chatError(cause, !!english)) }
+  }
+  const openGroupDialog = () => { setGroupName(''); setGroupMembers([]); setGroupIssue(''); setGroupOpen(true) }
+  const createGroup = async () => {
+    if (groupBusy) return
+    if (!groupName.trim() || !groupMembers.length) { setGroupIssue(t('Введи название и выбери хотя бы одного друга.', 'Enter a name and choose at least one friend.')); return }
+    setGroupBusy(true); setGroupIssue('')
+    try {
+      const created = await api.chat<ChatGroup>('create_group', { name: groupName.trim(), memberIds: groupMembers })
+      if (useChat.getState().ownerId !== session.id) return
+      setGroupOpen(false)
+      await invalidate()
+      selectConversation(created.id, 'group')
+    } catch (cause) { setGroupIssue(chatError(cause, !!english)) } finally { setGroupBusy(false) }
+  }
+  const active = !!threadId && session.ready
+  const visibleConversations = (inbox.data?.conversations || []).filter(item => ((item.kind === 'group' ? item.title || t('Группа', 'Group') : item.peer?.username || '')).toLocaleLowerCase().includes(search.toLocaleLowerCase()))
   const visibleContacts = (contacts.data?.contacts || []).filter(person => person.username.toLocaleLowerCase().includes(search.toLocaleLowerCase()))
+  const musicOpen = musicMode !== null
   const uploads = useQuery({ queryKey: ['tracks', 'uploads'], queryFn: () => api.tracks('uploads'), enabled: musicOpen, refetchInterval: result => result.state.data?.status === 'loading' ? 1200 : false })
   const likes = useQuery({ queryKey: ['tracks', 'likes', undefined, undefined], queryFn: () => api.tracks('likes'), enabled: musicOpen, refetchInterval: result => result.state.data?.status === 'loading' ? 1200 : false })
   const [musicSearch, setMusicSearch] = useState('')
   const music = [...new Map([...(uploads.data?.status === 'ready' ? uploads.data.data : []), ...(likes.data?.status === 'ready' ? likes.data.data : [])].map(track => [track.id, track])).values()].filter(track => [track.title, artist(track)].some(value => value.toLocaleLowerCase().includes(musicSearch.toLocaleLowerCase())))
-  const attach = (track: Track) => { if (threadId) useChat.getState().edit(threadId, { attachment: { id: track.id, kind: 'track', title: track.title }, nonce: null }); setMusicOpen(false) }
-  return <div className="page-content messages-page"><div className="messages-heading"><h1>{t('Сообщения', 'Messages')}</h1><p>{t('Чаты Veirune с друзьями по взаимной подписке SoundCloud.', 'Veirune chats with friends you mutually follow on SoundCloud.')}</p></div>
+  const attach = async (track: Track) => {
+    if (musicMode === 'queue' && threadId && threadKind === 'group') {
+      try {
+        await api.chat('listen_add', { groupId: threadId, trackId: track.id })
+        await queryClient.invalidateQueries({ queryKey: ['chat', session.id, 'listen', threadId] })
+        setMusicMode(null)
+      } catch (cause) { setIssue(chatError(cause, !!english)) }
+      return
+    }
+    if (threadId && activeKey) useChat.getState().edit(activeKey, { attachment: { id: track.id, kind: 'track', title: track.title, artworkUrl: track.artwork_url || null, artist: artist(track), url: track.permalink_url || '', album: false }, nonce: null })
+    setMusicMode(null)
+  }
+  const conversationName = (item: Conversation) => item.kind === 'group' || (!item.peer && item.title) ? item.title || t('Группа', 'Group') : item.peer?.username || t('Диалог', 'Conversation')
+  const lastPreview = (item: Conversation) => {
+    const last = item.lastMessage
+    if (!last) return item.kind === 'group' ? t('Новая группа', 'New group') : t('Новый диалог', 'New conversation')
+    const body = last.text || last.attachment?.title || ''
+    if (item.kind === 'group' && last.senderId !== session.id && last.sender?.username) return `${last.sender.username}: ${body}`
+    return body
+  }
+  return <div className="page-content messages-page"><div className="messages-heading"><h1>{t('Чаты', 'Chats')}</h1><p>{t('Личные диалоги и группы Veirune с друзьями по взаимной подписке SoundCloud.', 'Veirune direct chats and groups with friends you mutually follow on SoundCloud.')}</p></div>
     {!session.ready && <div className="chat-empty">{session.error ? chatError(session.error, !!english) : session.enabled ? t('Подключаем сообщения…', 'Connecting messages…') : session.id ? t('Чаты временно недоступны. Попробуй ещё раз.', 'Chat is temporarily unavailable. Try again.') : t('Войди в аккаунт, чтобы открыть сообщения.', 'Sign in to open messages.')}</div>}
-    {session.ready && <div className={`chat-layout ${active ? 'chat-selected' : ''}`}><aside className="chat-list"><input aria-label={t('Поиск диалогов и друзей', 'Search conversations and friends')} placeholder={t('Найти друга…', 'Find a friend…')} value={search} onChange={event => setSearch(event.target.value)} />
-      {inbox.error && <p role="alert">{chatError(inbox.error, !!english)}</p>}{visibleConversations.map(item => <button className={`chat-list-person ${item.id === threadId ? 'active' : ''}`} key={item.id} onClick={() => selectConversation(item.id)}><Avatar person={item.peer} /><span><strong>{item.peer.username}</strong><small>{item.lastMessage?.text || item.lastMessage?.attachment?.title || t('Новый диалог', 'New conversation')}</small></span>{!!item.unread && <b className="chat-badge">{item.unread}</b>}</button>)}
-      <h3>{t('Начать диалог', 'Start a conversation')}</h3>{contacts.isPending ? <LoaderCircle className="spin" /> : visibleContacts.map(person => <button className="chat-list-person" key={person.id} onClick={() => void choose(person)}><Avatar person={person} /><span><strong>{person.username}</strong><small>Veirune</small></span><Plus size={16} /></button>)}
-      {!visibleContacts.length && !contacts.isPending && <p>{t('Здесь появятся друзья, с которыми вы взаимно подписаны в SoundCloud. Для переписки обоим нужен обновлённый Veirune.', 'Friends you mutually follow on SoundCloud will appear here. Both of you need an up-to-date Veirune app to chat.')}</p>}{(contacts.error || contacts.data?.degraded) && <button className="text-button" onClick={() => void contacts.refetch()}>{t('Не удалось проверить все подписки. Повторить', 'Could not check all follows. Retry')}</button>}
-      {!!contacts.data?.blocked.length && <details><summary>{t('Заблокированные', 'Blocked users')}</summary>{contacts.data.blocked.map(person => <button key={person.id} className="text-button" onClick={() => void api.chat('block', { peerId: person.id, blocked: false }).then(invalidate).catch(cause => setIssue(chatError(cause, !!english)))}>{person.username} · {t('Разблокировать', 'Unblock')}</button>)}</details>}
-    </aside><section className="chat-conversation">{active ? <>
-      <header className="chat-header"><button className="icon-button chat-back" aria-label={t('Все диалоги', 'All conversations')} onClick={() => useChat.getState().select(null)}><ArrowLeft size={17} /></button><button className="chat-peer" onClick={() => peer && useApp.getState().openArtist(peer.id, peer.username)}>{peer && <Avatar person={peer} />}<strong>{peer?.username || t('Диалог', 'Conversation')}</strong></button><div><button className="icon-button" title={t('Убрать диалог в архив', 'Archive conversation')} aria-label={t('Убрать диалог в архив', 'Archive conversation')} onClick={() => void action('archive')}><Archive size={17} /></button><button className="icon-button" title={selfBlocked ? t('Разблокировать', 'Unblock') : t('Заблокировать', 'Block')} aria-label={selfBlocked ? t('Разблокировать', 'Unblock') : t('Заблокировать', 'Block')} onClick={() => void action('block')}><Ban size={17} /></button><button className="icon-button" title={t('Пожаловаться', 'Report')} aria-label={t('Пожаловаться', 'Report')} onClick={() => setReportOpen(true)}><Flag size={17} /></button></div></header>
-      <div className="chat-history" ref={scroller} aria-label={t('История диалога', 'Conversation history')} onScroll={() => { const el = scroller.current; if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 70; markRead() }}>
-        {feed.hasOlder && rows.length > 0 && <button className="text-button chat-older" disabled={olderBusy} onClick={() => void older()}>{t('Ранние сообщения', 'Earlier messages')}</button>}{page.isPending && <LoaderCircle className="spin" />}{page.error && <p role="alert">{chatError(page.error, !!english)}</p>}
-        {rows.map(row => <article key={row.id} className={`chat-message ${row.senderId === session.id ? 'mine' : ''}`}><div className="chat-bubble">{row.text && <ChatText text={row.text} english={!!english} />}{row.attachment && <MusicCard item={row.attachment} english={!!english} />}<small className="chat-message-time">{new Date(row.createdAt).toLocaleString(english ? 'en-US' : 'ru-RU', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}{row.senderId === session.id && <span title={row.id <= (page.data?.page.peerReadId || 0) ? t('Прочитано', 'Read') : t('Отправлено', 'Sent')}>{row.id <= (page.data?.page.peerReadId || 0) ? <CheckCheck size={13} /> : t('Отправлено', 'Sent')}</span>}</small></div></article>)}
-      </div><form className="chat-compose" onSubmit={event => { event.preventDefault(); void send() }}>{draft.attachment && <div className="chat-draft-music"><Music2 size={17} /><strong>{draft.attachment.title}</strong><button type="button" className="icon-button" disabled={sending} aria-label={t('Убрать вложение', 'Remove attachment')} onClick={() => threadId && useChat.getState().edit(threadId, { attachment: null, nonce: null })}><X size={16} /></button></div>}
-        {page.data && !page.data.page.canSend && <p>{t('Чтобы отправлять сообщения, нужна взаимная подписка и доступ к чату.', 'Mutual following and chat access are required to send messages.')}</p>}<div className="chat-compose-row"><button type="button" className="icon-button" disabled={sending || !page.data?.page.canSend} aria-label={t('Добавить музыку', 'Add music')} title={t('Добавить музыку', 'Add music')} onClick={() => setMusicOpen(true)}><Music2 size={19} /></button><textarea ref={composer} disabled={sending || !page.data?.page.canSend} maxLength={4000} aria-label={t('Сообщение', 'Message')} placeholder={t('Напиши сообщение…', 'Write a message…')} value={draft.text} onChange={event => threadId && useChat.getState().edit(threadId, { text: event.target.value, nonce: null })} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send() } }} /><button className="primary-button" type="submit" disabled={sending || !page.data?.page.canSend || (!draft.text.trim() && !draft.attachment)} aria-label={t('Отправить', 'Send')}>{sending ? <LoaderCircle className="spin" size={18} /> : <Send size={18} />}</button></div></form>
-    </> : <div className="chat-empty"><MessageCircle size={38} /><p>{t('Выбери диалог или друга, чтобы начать общение.', 'Choose a conversation or a friend to start chatting.')}</p></div>}</section></div>}{issue && <p className="error-text" role="alert">{issue}</p>}
-    <Dialog.Root open={musicOpen} onOpenChange={setMusicOpen}><Dialog.Portal><Dialog.Overlay className="dialog-overlay" /><Dialog.Content className="chat-share-dialog" onCloseAutoFocus={event => { event.preventDefault(); composer.current?.focus({ preventScroll: true }) }}><Dialog.Title>{t('Добавить музыку', 'Add music')}</Dialog.Title><Dialog.Description>{t('Твои лайки и загрузки', 'Your likes and uploads')}</Dialog.Description><input aria-label={t('Найти музыку для отправки', 'Find music to share')} value={musicSearch} onChange={event => setMusicSearch(event.target.value)} placeholder={t('Найти трек…', 'Find a track…')} /><div className="chat-music-picker">{music.slice(0, 100).map(track => <button key={track.id} onClick={() => attach(track)}><Music2 size={18} /><span><strong>{track.title}</strong><small>{artist(track)}</small></span><Plus size={16} /></button>)}{!music.length && <p>{t('Лайкни или загрузи трек — он появится здесь.', 'Like or upload a track to see it here.')}</p>}</div><Dialog.Close className="icon-button chat-dialog-close" aria-label={t('Закрыть', 'Close')}><X size={18} /></Dialog.Close></Dialog.Content></Dialog.Portal></Dialog.Root>
+    {session.ready && <div className={`chat-layout ${active ? 'chat-selected' : ''}`}>
+      <aside className="chat-list">
+        <div className="chat-list-top">
+          <input aria-label={t('Поиск диалогов и друзей', 'Search conversations and friends')} placeholder={t('Найти друга или группу…', 'Find a friend or group…')} value={search} onChange={event => setSearch(event.target.value)} />
+          <button type="button" className="secondary-button chat-new-group" onClick={openGroupDialog}><Users size={15} /> {t('Группа', 'Group')}</button>
+        </div>
+        {inbox.error && <p role="alert">{chatError(inbox.error, !!english)}</p>}
+        {visibleConversations.map(item => {
+          const itemKind: ChatThreadKind = item.kind === 'group' ? 'group' : 'direct'
+          const selected = item.id === threadId && itemKind === threadKind
+          return <button className={`chat-list-person ${selected ? 'active' : ''}`} key={`${itemKind}:${item.id}`} onClick={() => selectConversation(item.id, itemKind)}>
+            <Avatar person={item.peer} group={itemKind === 'group'} />
+            <span><strong>{conversationName(item)}{itemKind === 'group' && item.memberCount ? ` · ${item.memberCount}` : ''}</strong><small>{lastPreview(item)}</small></span>
+            {!!item.unread && <b className="chat-badge">{item.unread}</b>}
+          </button>
+        })}
+        <h3>{t('Начать диалог', 'Start a conversation')}</h3>
+        {contacts.isPending ? <LoaderCircle className="spin" /> : visibleContacts.map(person => <button className="chat-list-person" key={person.id} onClick={() => void choose(person)}><Avatar person={person} /><span><strong>{person.username}</strong><small>Veirune</small></span><Plus size={16} /></button>)}
+        {!visibleContacts.length && !contacts.isPending && <p>{t('Здесь появятся друзья, с которыми вы взаимно подписаны в SoundCloud. Для переписки обоим нужен обновлённый Veirune.', 'Friends you mutually follow on SoundCloud will appear here. Both of you need an up-to-date Veirune app to chat.')}</p>}
+        {(contacts.error || contacts.data?.degraded) && <button className="text-button" onClick={() => void contacts.refetch()}>{t('Не удалось проверить все подписки. Повторить', 'Could not check all follows. Retry')}</button>}
+        {!!contacts.data?.blocked.length && <details><summary>{t('Заблокированные', 'Blocked users')}</summary>{contacts.data.blocked.map(person => <button key={person.id} className="text-button" onClick={() => void api.chat('block', { peerId: person.id, blocked: false }).then(invalidate).catch(cause => setIssue(chatError(cause, !!english)))}>{person.username} · {t('Разблокировать', 'Unblock')}</button>)}</details>}
+      </aside>
+      <section className="chat-conversation">{active ? <>
+        <header className="chat-header">
+          <button className="icon-button chat-back" aria-label={t('Все диалоги', 'All conversations')} onClick={() => useChat.getState().select(null)}><ArrowLeft size={17} /></button>
+          {threadKind === 'group' ? <div className="chat-peer chat-peer-group"><Avatar group /><span className="chat-peer-text"><strong>{group?.title || t('Группа', 'Group')}</strong><small>{group?.memberCount || 0} {t('участников', 'members')}</small></span></div> : <button className="chat-peer" onClick={() => peer && useApp.getState().openArtist(peer.id, peer.username)}>{peer && <Avatar person={peer} />}<strong>{peer?.username || t('Диалог', 'Conversation')}</strong></button>}
+          <div>
+            {threadKind === 'group' ? <button className="icon-button" title={t('Выйти из группы', 'Leave group')} aria-label={t('Выйти из группы', 'Leave group')} onClick={() => void leaveGroup()}><LogOut size={17} /></button> : <>
+              <button className="icon-button" title={t('Убрать диалог в архив', 'Archive conversation')} aria-label={t('Убрать диалог в архив', 'Archive conversation')} onClick={() => void action('archive')}><Archive size={17} /></button>
+              <button className="icon-button" title={selfBlocked ? t('Разблокировать', 'Unblock') : t('Заблокировать', 'Block')} aria-label={selfBlocked ? t('Разблокировать', 'Unblock') : t('Заблокировать', 'Block')} onClick={() => void action('block')}><Ban size={17} /></button>
+              <button className="icon-button" title={t('Пожаловаться', 'Report')} aria-label={t('Пожаловаться', 'Report')} onClick={() => setReportOpen(true)}><Flag size={17} /></button>
+            </>}
+          </div>
+        </header>
+        {threadKind === 'group' && threadId && <GroupListenSection key={threadId} groupId={threadId} sessionId={session.id} english={!!english} onOpenPicker={() => setMusicMode('queue')} />}
+        <div className="chat-history" ref={scroller} aria-label={t('История диалога', 'Conversation history')} onScroll={() => { const el = scroller.current; if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 70; markRead() }}>
+          {feed.hasOlder && rows.length > 0 && <button className="text-button chat-older" disabled={olderBusy} onClick={() => void older()}>{t('Ранние сообщения', 'Earlier messages')}</button>}{page.isPending && <LoaderCircle className="spin" />}{page.error && <p role="alert">{chatError(page.error, !!english)}</p>}
+          {rows.map(row => <article key={row.id} className={`chat-message ${row.senderId === session.id ? 'mine' : ''}`}><div className="chat-bubble">
+            {threadKind === 'group' && row.senderId !== session.id && row.sender && <small className="chat-sender-name">{row.sender.username}</small>}
+            {row.text && <ChatText text={row.text} english={!!english} />}{row.attachment && <MusicCard item={row.attachment} english={!!english} />}
+            <small className="chat-message-time">{new Date(row.createdAt).toLocaleString(english ? 'en-US' : 'ru-RU', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}{row.senderId === session.id && <span title={threadKind === 'group' ? t('Отправлено', 'Sent') : row.id <= (page.data?.page.peerReadId || 0) ? t('Прочитано', 'Read') : t('Отправлено', 'Sent')}>{threadKind !== 'group' && row.id <= (page.data?.page.peerReadId || 0) ? <CheckCheck size={13} /> : t('Отправлено', 'Sent')}</span>}</small>
+          </div></article>)}
+        </div>
+        <form className="chat-compose" onSubmit={event => { event.preventDefault(); void send() }}>
+          {draft.attachment && <div className="chat-draft-music">{draft.attachment.artworkUrl ? <RemoteImage src={draft.attachment.artworkUrl} pixels={80} alt="" /> : <Music2 size={17} />}<span><strong>{draft.attachment.title}</strong><small>{draft.attachment.artist}</small></span><button type="button" className="icon-button" disabled={sending} aria-label={t('Убрать вложение', 'Remove attachment')} onClick={() => activeKey && useChat.getState().edit(activeKey, { attachment: null, nonce: null })}><X size={16} /></button></div>}
+          {page.data && !page.data.page.canSend && <p>{t('Чтобы отправлять сообщения, нужна взаимная подписка и доступ к чату.', 'Mutual following and chat access are required to send messages.')}</p>}
+          <div className="chat-compose-row">
+            <button type="button" className="icon-button" disabled={sending || !page.data?.page.canSend} aria-label={t('Добавить музыку', 'Add music')} title={t('Добавить музыку', 'Add music')} onClick={() => setMusicMode('attach')}><Music2 size={19} /></button>
+            <textarea ref={composer} disabled={sending || !page.data?.page.canSend} maxLength={4000} aria-label={t('Сообщение', 'Message')} placeholder={threadKind === 'group' ? t('Напиши группе…', 'Message the group…') : t('Напиши сообщение…', 'Write a message…')} value={draft.text} onChange={event => activeKey && useChat.getState().edit(activeKey, { text: event.target.value, nonce: null })} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send() } }} />
+            <button className="primary-button" type="submit" disabled={sending || !page.data?.page.canSend || (!draft.text.trim() && !draft.attachment)} aria-label={t('Отправить', 'Send')}>{sending ? <LoaderCircle className="spin" size={18} /> : <Send size={18} />}</button>
+          </div>
+        </form>
+      </> : <div className="chat-empty"><MessageCircle size={38} /><p>{t('Выбери диалог, группу или друга, чтобы начать общение.', 'Choose a conversation, group or friend to start chatting.')}</p></div>}</section>
+    </div>}{issue && <p className="error-text" role="alert">{issue}</p>}
+    <Dialog.Root open={musicOpen} onOpenChange={open => { if (!open) setMusicMode(null) }}><Dialog.Portal><Dialog.Overlay className="dialog-overlay" /><Dialog.Content className="chat-share-dialog" onCloseAutoFocus={event => { event.preventDefault(); composer.current?.focus({ preventScroll: true }) }}>
+      <Dialog.Title>{musicMode === 'queue' ? t('Добавить трек в общую очередь', 'Add track to shared queue') : t('Добавить музыку', 'Add music')}</Dialog.Title>
+      <Dialog.Description>{musicMode === 'queue' ? t('Трек увидят и услышат все участники группы', 'Everyone in the group will hear this track') : t('Твои лайки и загрузки', 'Your likes and uploads')}</Dialog.Description>
+      <input aria-label={t('Найти музыку', 'Find music')} value={musicSearch} onChange={event => setMusicSearch(event.target.value)} placeholder={t('Найти трек…', 'Find a track…')} />
+      <div className="chat-music-picker">{music.slice(0, 100).map(track => <button key={track.id} onClick={() => void attach(track)}><Music2 size={18} /><span><strong>{track.title}</strong><small>{artist(track)}</small></span><Plus size={16} /></button>)}{!music.length && <p>{t('Лайкни или загрузи трек — он появится здесь.', 'Like or upload a track to see it here.')}</p>}</div>
+      <Dialog.Close className="icon-button chat-dialog-close" aria-label={t('Закрыть', 'Close')}><X size={18} /></Dialog.Close>
+    </Dialog.Content></Dialog.Portal></Dialog.Root>
+    <Dialog.Root open={groupOpen} onOpenChange={setGroupOpen}><Dialog.Portal><Dialog.Overlay className="dialog-overlay" /><Dialog.Content className="chat-share-dialog chat-group-dialog">
+      <Dialog.Title>{t('Новая группа', 'New group')}</Dialog.Title>
+      <Dialog.Description>{t('Создай группу с друзьями и слушайте музыку вместе.', 'Create a group with friends and listen together.')}</Dialog.Description>
+      <input aria-label={t('Название группы', 'Group name')} placeholder={t('Название группы…', 'Group name…')} maxLength={80} value={groupName} onChange={event => setGroupName(event.target.value)} />
+      <div className="chat-group-members">{contacts.isPending ? <LoaderCircle className="spin" /> : (contacts.data?.contacts || []).map(person => {
+        const selected = groupMembers.includes(person.id)
+        return <label key={person.id} className={selected ? 'selected' : ''}><input type="checkbox" checked={selected} onChange={event => setGroupMembers(list => event.target.checked ? [...list, person.id] : list.filter(id => id !== person.id))} /><Avatar person={person} /><strong>{person.username}</strong></label>
+      })}{!contacts.isPending && !contacts.data?.contacts.length && <p>{t('Нужен хотя бы один друг с чатами Veirune.', 'You need at least one friend with Veirune chats.')}</p>}</div>
+      {groupIssue && <p className="error-text" role="alert">{groupIssue}</p>}
+      <div className="chat-group-actions"><button type="button" className="primary-button" disabled={groupBusy || !groupName.trim() || !groupMembers.length} onClick={() => void createGroup()}>{groupBusy ? <LoaderCircle className="spin" size={17} /> : <Users size={16} />} {t('Создать группу', 'Create group')}</button></div>
+      <Dialog.Close className="icon-button chat-dialog-close" aria-label={t('Закрыть', 'Close')}><X size={18} /></Dialog.Close>
+    </Dialog.Content></Dialog.Portal></Dialog.Root>
     <Dialog.Root open={reportOpen} onOpenChange={setReportOpen}><Dialog.Portal><Dialog.Overlay className="dialog-overlay" /><Dialog.Content className="chat-share-dialog"><Dialog.Title>{t('Пожаловаться на диалог', 'Report conversation')}</Dialog.Title><Dialog.Description>{t('Собеседник будет заблокирован, а диалог убран в архив. Последние сообщения из диалога попадут в жалобу администратору Veirune.', 'The user will be blocked and the conversation archived. Recent messages will be included in the report to the Veirune administrator.')}</Dialog.Description><div className="chat-report-actions"><button className="secondary-button" onClick={() => void action('report', 'spam')}>{t('Спам', 'Spam')}</button><button className="secondary-button" onClick={() => void action('report', 'harassment')}>{t('Оскорбления', 'Harassment')}</button></div><Dialog.Close className="icon-button chat-dialog-close" aria-label={t('Закрыть', 'Close')}><X size={18} /></Dialog.Close></Dialog.Content></Dialog.Portal></Dialog.Root>
   </div>
 }

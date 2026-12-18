@@ -9,6 +9,7 @@ import './style.css'
 import './features.css'
 import './theme.css'
 import './community.css'
+import './redesign.css'
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 800, refetchOnWindowFocus: false } } })
 onLibraryUpdate((key, value, accountChanged) => {

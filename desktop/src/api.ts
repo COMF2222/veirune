@@ -7,6 +7,7 @@ import type { PersonalCollections, ListeningStatistics, SmartPlaylist, ProblemRe
 import { cachedLibraryData, clearLibraryCache, forgetLibraryEntry, setCacheConnection } from './libraryCache'
 import { emptySpotifyImport, type SpotifyImportSelection, type SpotifyImportView } from './spotifyImportTypes'
 import { releaseNotesUrl } from './releaseNotes'
+import { recordRecentPlay } from './recentPlays'
 
 const preview = !('__TAURI_INTERNALS__' in window)
 type BridgePlayerState = Omit<PlayerState, 'queue'> & { queue: Track[] | null; queueRevision: number }
@@ -71,13 +72,11 @@ const previewQueueHistory: PlayerState[] = []
 let previewSleepUntil: number | null = null
 const previewLikedAt = new Map<number, number>()
 
-const previewEditorial = new Set<number>()
 async function communityRequest<T>(action: 'home'|'role'|'pick'|'editor', input: Record<string,unknown> = {}): Promise<T> {
   if (!preview) return invoke<T>('community_request',{action,input})
-  if(action === 'pick') { if(input.active) previewEditorial.add(Number(input.trackId)); else previewEditorial.delete(Number(input.trackId)) }
-  const role={canEdit:true,isOwner:false,pickedIds:[...previewEditorial]}
+  const role={canEdit:false,isOwner:false,pickedIds:[] as number[]}
   const rows=demo.slice(0,3).map((track,index)=>({trackId:track.id,track,listeners:5-index}))
-  return (action === 'home' ? {role,today:rows,yesterday:rows.slice(1),week:rows,editorial:demo.filter(t=>previewEditorial.has(t.id)).map(track=>({trackId:track.id,track,votes:1,pickedByMe:true})),day:'2026-10-19',timezone:'UTC'} : role) as T
+  return (action === 'home' ? {role,today:rows,yesterday:rows.slice(1),week:rows,editorial:[],day:'2026-10-19',timezone:'UTC'} : role) as T
 }
 
 export const api = {
@@ -179,6 +178,24 @@ export const api = {
     // A disk-write failure still displays the image through the bounded fallback.
     return source.startsWith('data:') ? source : convertFileSrc(source)
   },
+  downloadArtwork: async (url: string, filename: string) => {
+    if (preview) {
+      const link = document.createElement('a')
+      link.href = url
+      link.download = filename
+      link.target = '_blank'
+      link.rel = 'noreferrer'
+      link.click()
+      return true
+    }
+    const path = await save({
+      defaultPath: filename,
+      filters: [{ name: previewText('Изображение', 'Image'), extensions: ['jpg', 'jpeg', 'png', 'webp'] }],
+    })
+    if (typeof path !== 'string' || !path) return false
+    await invoke<void>('save_artwork', { url, path })
+    return true
+  },
   waveformSamples: (url: string) => preview ? Promise.reject<WaveformSamples>(new Error('Waveform unavailable in preview')) : invoke<WaveformSamples>('waveform_samples', { url }),
   offlineTracks: () => preview ? Promise.resolve([...previewOffline.values()].sort((a, b) => {
     const left = previewOfflineLikeOrder.indexOf(a.track.id)
@@ -190,8 +207,18 @@ export const api = {
     previewOfflineLikeOrder = [...trackIds]
     return Promise.resolve()
   },
-  myWave: (likedTracks: Track[], variation: number) => {
-    if (!preview) return invoke<Track[]>('my_wave', { likedTracks: likedTracks.slice(0, 500), variation })
+  myWave: (likedTracks: Track[], variation: number, filters?: import('./types').WaveFilterOptions) => {
+    if (!preview) return invoke<Track[]>('my_wave', { likedTracks: likedTracks.slice(0, 500), variation, filters: filters ?? null })
+    if (!likedTracks.length) return Promise.reject(new Error('Like a few tracks to start My Wave'))
+    const allowed = likedTracks.filter(track => !previewWaveDislikes.has(track.id))
+    if (!allowed.length) return Promise.reject(new Error('No playable liked tracks are available for My Wave'))
+    const seed = allowed[variation % allowed.length]
+    const tracks = [seed, ...demo.filter(track => !likedTracks.some(liked => liked.id === track.id) && !previewWaveDislikes.has(track.id))]
+    previewPlayer = { ...previewPlayer, queue: tracks, current: 0, waveActive: true, isPlaying: true, loading: false, positionMs: 0, durationMs: tracks[0]?.duration || 0 }
+    return Promise.resolve(tracks)
+  },
+  wavePreview: (likedTracks: Track[], variation: number, filters?: import('./types').WaveFilterOptions) => {
+    if (!preview) return invoke<Track[]>('wave_preview', { likedTracks: likedTracks.slice(0, 500), variation, filters: filters ?? null })
     if (!likedTracks.length) return Promise.reject(new Error('Like a few tracks to start My Wave'))
     const allowed = likedTracks.filter(track => !previewWaveDislikes.has(track.id))
     if (!allowed.length) return Promise.reject(new Error('No playable liked tracks are available for My Wave'))
@@ -382,6 +409,8 @@ export const api = {
       previewPlayer.durationMs = previewPlayer.queue[next]?.full_duration_ms || previewPlayer.queue[next]?.duration || 0
     }
     if (action === 'toggle') previewPlayer.isPlaying = !previewPlayer.isPlaying
+    if (action === 'play') previewPlayer.isPlaying = true
+    if (action === 'pause') previewPlayer.isPlaying = false
     if (action === 'next') moveTo(Math.min((previewPlayer.current ?? -1) + 1, previewPlayer.queue.length - 1))
     if (action === 'previous') moveTo(Math.max((previewPlayer.current ?? 0) - 1, 0))
     if (action === 'volume') previewPlayer.volume = value || 0
@@ -413,16 +442,20 @@ export const api = {
     if (action === 'stop') previewPlayer.isPlaying = false
     return Promise.resolve()
   },
-  play: (tracks: Track[], index: number, recommended = false) => {
-    if (!preview) return invoke<void>('play_tracks', { tracks, index, recommended })
+  play: async (tracks: Track[], index: number, recommended = false) => {
+    if (!preview) {
+      await invoke<void>('play_tracks', { tracks, index, recommended })
+      recordRecentPlay(tracks[index])
+      return
+    }
     if (recommended) {
       const selected = tracks[index]?.id
       tracks = tracks.filter(track => !previewWaveDislikes.has(track.id))
       index = tracks.findIndex(track => track.id === selected)
-      if (index < 0) return Promise.reject(new Error('Track was excluded from recommendations'))
+      if (index < 0) throw new Error('Track was excluded from recommendations')
     }
-    previewPlayer = { ...previewPlayer, queue: [...tracks], current: index, isPlaying: true, durationMs: tracks[index]?.duration || 0, positionMs: 0, abStartMs: null, abEndMs: null }
-    return Promise.resolve()
+    previewPlayer = { ...previewPlayer, queue: [...tracks], current: index, waveActive: false, isPlaying: true, durationMs: tracks[index]?.duration || 0, positionMs: 0, abStartMs: null, abEndMs: null }
+    recordRecentPlay(tracks[index])
   },
   enqueue: (track: Track, next = false) => {
     if (!preview) return invoke<void>('enqueue', { track, next })

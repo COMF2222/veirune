@@ -94,6 +94,7 @@ export type PlayerState = {
   sampleRate: number
   error: string | null
 }
+export type WaveFilterOptions = { genre?: string; language?: 'all' | 'ru' | 'en' | 'other'; hideLiked?: boolean }
 export type WebPlaybackView = {
   generation: number
   source: { playlist_path: string; license_paths: Record<string,string>; duration_ms: number; bitrate_kbps: number }

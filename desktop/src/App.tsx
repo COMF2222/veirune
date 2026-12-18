@@ -1,22 +1,31 @@
 import { listenerLabel } from './communityLabels'
-import { useWebPlayback } from './useWebPlayback'
-import { CommunityHomeSection, EditorialButton } from './CommunityDiscovery'
-import { Fragment, createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import * as Dialog from '@radix-ui/react-dialog'
-import * as Slider from '@radix-ui/react-slider'
 import { availableMonitors, currentMonitor, getCurrentWindow, LogicalSize, PhysicalPosition, PhysicalSize } from '@tauri-apps/api/window'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { convertFileSrc } from '@tauri-apps/api/core'
 import {
-  ArrowLeft, ArrowRight, AudioLines, ChartColumn, Trophy, Folder, Check, ChevronDown, ChevronRight, Clock3, Compass, Disc3,
-  Heart, Home, Image, Library, ListMusic, LoaderCircle, MoreHorizontal, Music2, Pause,
-  Play, Plus, Repeat2, Search, Settings2, Shuffle, SkipBack, SkipForward, Volume1, Volume2, VolumeX, X, Minimize2, Maximize2, ArrowUp, ArrowDown, Pin, Download, Languages, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, ThumbsDown,
+  ArrowLeft, ArrowRight, AudioLines, Bookmark, ChartColumn, Trophy, Folder, Check, ChevronDown, ChevronRight, Clock3, Compass, Database, Disc3,
+  Ellipsis, Flame, Heart, Home, Image, Library, ListMusic, LoaderCircle, MoreHorizontal, Moon, Music2, Palette, Pause,
+  Play, Plus, RefreshCw, Repeat2, Search, Settings2, Shuffle, SkipBack, SkipForward, Sparkles, Sun, Users, X, Minimize2, Maximize2, ArrowUp, ArrowDown, Pin, Download, Languages, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, ThumbsDown, UserRound, WandSparkles,
 } from 'lucide-react'
 import { api } from './api'
+import { useAppIcon } from './AppIconPicker'
+import { HomePage } from './HomePage'
+import { MomentsPage } from './MomentsPage'
+import { TrackActionMenu, TrackContextMenuHost, openTrackContextMenu } from './TrackMenu'
+import { VolumeControl } from './VolumeControl'
+import { WaveformBar } from './WaveformBar'
+import { Rail } from './Rail'
+import { Artwork, MemoryProfile } from './Artwork'
+export { Artwork } from './Artwork'
+import { useSuperlikes } from './superlikes'
+import { freshReleasesForDisplay } from './freshReleases'
 import { StationButton } from './StationButton'
 import { DislikedTracks } from './TrackFeedback'
 import { ShareButton, ShareNotice } from './ShareButton'
+import { ChatListenSync } from './ChatListenSync'
 import { ChatSidebarButton, FastcloudShareDialog, MessagesPage } from './ChatPages'
 import { ServerOperations } from './ServerOperations'
 import { ArtistCredits } from './ArtistCredits'
@@ -37,22 +46,16 @@ import { favouriteGenres, searchRecommendations } from './searchRecommendations'
 import { RemoteImage } from './RemoteImage'
 import { shuffleTracks } from './shuffle'
 import { useVirtualRows } from './useVirtualRows'
-import { applyThemeCustomization, interfaceLayoutScale, interfaceRowHeight } from './theme'
+import { applyThemeCustomization, effectiveAccentColor, interfaceLayoutScale, interfaceRowHeight } from './theme'
 import { useSeekSlider } from './useSeekSlider'
 import { UpdateNotice, UpdateSettingsCard, UpdateSidebarButton } from './Updater'
 import { LoginGate } from './LoginGate'
 import { FASTCLOUD_SERVER_URL } from './server'
 import { hasRestoredNavigation, useApp, type Page } from './store'
-import { libraryCollections, artist, artistCredit, artworkForSize, cover, duration, quickAccessTarget, sameArtistName, type Data, type LyricTrackMatch, type MainWindowBounds, type Playlist, type QuickAccessShortcut, type Settings, type Track, type User } from './types'
+import { libraryCollections, artist, artistCredit, cover, duration, quickAccessTarget, sameArtistName, type Data, type LyricTrackMatch, type MainWindowBounds, type Playlist, type QuickAccessShortcut, type Settings, type Track, type User } from './types'
 
-const sidebar: { page: Page; label: string; english: string; icon: typeof Home }[] = [
-  { page: 'home', label: 'Главная', english: 'Home', icon: Home },
-  { page: 'search', label: 'Поиск', english: 'Search', icon: Search },
-  { page: 'catalog', label: 'Каталог', english: 'Catalog', icon: Disc3 },
-]
-const title: Record<Page, string> = { home: 'Главная', discover: 'Обзор', catalog: 'Каталог', search: 'Результаты поиска', feed: 'Лента', library: 'Библиотека', offline: 'Офлайн', likes: 'Мне нравится', history: 'История', reposts: 'Репосты', inbox: 'Входящие', settings: 'Настройки', playlist: 'Плейлист', artist: 'Автор', track: 'Трек', statistics: 'Статистика', leaderboard: 'Лидерборд', collections: 'Папки и подборки', messages: 'Сообщения' }
-const englishTitle: Record<Page, string> = { home: 'Home', discover: 'Discover', catalog: 'Catalog', search: 'Search results', feed: 'Feed', library: 'Library', offline: 'Offline', likes: 'Likes', history: 'History', reposts: 'Reposts', inbox: 'Inbox', settings: 'Settings', playlist: 'Playlist', artist: 'Artist', track: 'Track', statistics: 'Statistics', leaderboard: 'Leaderboard', collections: 'Folders & collections', messages: 'Messages' }
-const MemoryProfile = createContext<Settings['memory_profile']>('Balanced')
+const title: Record<Page, string> = { home: 'Главная', moments: 'Моменты', discover: 'Обзор', catalog: 'Каталог', search: 'Результаты поиска', feed: 'Лента', library: 'Библиотека', offline: 'Офлайн', likes: 'Мне нравится', history: 'История', reposts: 'Репосты', inbox: 'Входящие', settings: 'Настройки', playlist: 'Плейлист', artist: 'Автор', track: 'Трек', statistics: 'Статистика', leaderboard: 'Лидерборд', collections: 'Папки и подборки', messages: 'Чаты' }
+const englishTitle: Record<Page, string> = { home: 'Home', moments: 'Moments', discover: 'Discover', catalog: 'Catalog', search: 'Search results', feed: 'Feed', library: 'Library', offline: 'Offline', likes: 'Likes', history: 'History', reposts: 'Reposts', inbox: 'Inbox', settings: 'Settings', playlist: 'Playlist', artist: 'Artist', track: 'Track', statistics: 'Statistics', leaderboard: 'Leaderboard', collections: 'Folders & collections', messages: 'Chats' }
 const useEnglish = () => useQuery({ queryKey: ['settings'], queryFn: api.settings }).data?.language === 'English'
 const windowBoundsKey = 'fastcloud:main-window-bounds-v2'
 const savedWindowBounds = (): MainWindowBounds | null => {
@@ -71,29 +74,6 @@ function useTracks(view: string, query?: string, id?: number, enabled = true) {
   return useQuery({ queryKey: ['tracks', view, query, id], queryFn: () => api.tracks(view, query, id), enabled: enabled && !!view && (view !== 'search' || !!query?.trim()), refetchInterval: result => dataRefreshInterval(result.state.data, 30000) })
 }
 
-export function Artwork({ item, size = 'row' }: { item: Track | Playlist; size?: 'row' | 'card' | 'hero' }) {
-  const profile = useContext(MemoryProfile)
-  if ('track_count' in item && !cover(item)) return <MissingPlaylistArtwork item={item} size={size} profile={profile} />
-  return <ArtworkFrame item={item} size={size} profile={profile} />
-}
-
-function MissingPlaylistArtwork({ item, size, profile }: { item: Playlist; size: 'row' | 'card' | 'hero'; profile: Settings['memory_profile'] }) {
-  const { data: coverDetail } = useQuery({ queryKey: ['playlist', item.id], queryFn: () => api.playlist(item.id), staleTime: 5 * 60_000, retry: false })
-  const { data: coverTracks } = useQuery({ queryKey: ['tracks', 'playlist', item.id], queryFn: () => api.tracks('playlist', undefined, item.id), enabled: coverDetail?.status === 'ready' && !cover(coverDetail.data), staleTime: 5 * 60_000, retry: false })
-  const firstTrackWithArt = coverTracks?.status === 'ready' ? coverTracks.data.find(track => !!cover(track)) : undefined
-  const source = coverDetail?.status === 'ready' && cover(coverDetail.data) ? coverDetail.data : firstTrackWithArt || item
-  return <ArtworkFrame item={source} size={size} profile={profile} />
-}
-
-function ArtworkFrame({ item, size, profile }: { item: Track | Playlist; size: 'row' | 'card' | 'hero'; profile: Settings['memory_profile'] }) {
-  const image = artworkForSize(item, size, profile)
-  const previewImage = size === 'hero' ? artworkForSize(item, 'row', profile) : undefined
-  const hue = (item.id * 47) % 360
-  return <div className={`art art-${size}`} style={{ '--art-hue': hue } as React.CSSProperties}>
-    {image ? <RemoteImage src={image} previewSrc={previewImage} fallback={cover(item)} alt="" loading={size === 'hero' ? 'eager' : 'lazy'} /> : <Music2 size={size === 'row' ? 20 : 38} strokeWidth={1.5} />}
-  </div>
-}
-
 export function Empty({ message, detail }: { message: string; detail?: string }) {
   return <div className="empty"><Disc3 size={34} strokeWidth={1.3} /><strong>{message}</strong>{detail && <span>{detail}</span>}</div>
 }
@@ -106,7 +86,7 @@ export function Status<T>({ value, children }: { value?: Data<T>; children: (row
   return <>{children(value.data)}</>
 }
 
-export function TrackRows({ tracks, listenerCounts, compact = false, activeIndex, onPlay, recommended = false, editorialRemovableIds, onRemoveEditorial, editorialBusy = false }: { tracks: Track[]; listenerCounts?: Record<number,number>; compact?: boolean; activeIndex?: number; onPlay?: (index: number) => Promise<void>; recommended?: boolean; editorialRemovableIds?: readonly number[]; onRemoveEditorial?: (id: number) => Promise<void>; editorialBusy?: boolean }) {
+export function TrackRows({ tracks, listenerCounts, compact = false, activeIndex, onPlay, recommended = false }: { tracks: Track[]; listenerCounts?: Record<number,number>; compact?: boolean; activeIndex?: number; onPlay?: (index: number) => Promise<void>; recommended?: boolean }) {
   const queryClient = useQueryClient()
   const { data: playback } = useQuery({
     queryKey: ['player'], queryFn: api.player,
@@ -249,19 +229,30 @@ export function TrackRows({ tracks, listenerCounts, compact = false, activeIndex
   if (!tracks.length) return <Empty message={t('Здесь пока пусто', 'Nothing here yet')} detail={t('Попробуйте другой раздел или поисковый запрос.', 'Try another section or search term.')} />
   return <>{error && <p className="list-error error-text" role="alert">{error}</p>}{pickedTracks.length > 0 && <div className="selection-toolbar"><strong>{t('Выбрано', 'Selected')}: {pickedTracks.length}</strong><button disabled={bulkBusy} onClick={() => void bulk('play')}>{t('Слушать', 'Play')}</button><button disabled={bulkBusy} onClick={() => void bulk('next')}>{t('Следующими', 'Play next')}</button><button disabled={bulkBusy} onClick={() => void bulk('queue')}>{t('В очередь', 'Add to queue')}</button><button disabled={bulkBusy} onClick={() => void bulk(pickedTracks.every(track => isLiked(track.id)) ? 'unlike' : 'like')}>{pickedTracks.every(track => isLiked(track.id)) ? t('Убрать лайки', 'Unlike') : t('Лайкнуть', 'Like')}</button><button disabled={bulkBusy} onClick={() => setBulkPlaylistOpen(!bulkPlaylistOpen)}>{t('В плейлист', 'Add to playlist')}</button><button disabled={bulkBusy} onClick={() => setSelected(new Set())}>{t('Снять выбор', 'Clear selection')}</button>{bulkPlaylistOpen && <div className="selection-playlists">{ownPlaylists?.status === 'ready' ? ownPlaylists.data.filter(list => !(list.is_album || list.playlist_type === 'album' || list.set_type === 'album')).map(list => <button key={list.id} disabled={bulkBusy} onClick={() => void bulk('playlist', list.id)}>{list.title}</button>) : <span>{t('Загружаем плейлисты…', 'Loading playlists…')}</span>}</div>}</div>}<div ref={virtual.ref} className={`track-list ${compact ? 'compact' : ''} ${tracks.length > 200 ? 'virtual-track-list' : ''}`}>
     {virtual.start > 0 && <div className="virtual-spacer" style={{ height: virtual.start * rowHeight }} aria-hidden="true" />}
-    {tracks.slice(virtual.start, virtual.end).map((track, offset) => { const index = virtual.start + offset; const current = playback?.id === track.id; return <div aria-current={current ? 'true' : undefined} className={`track-row ${current ? 'is-current' : ''} ${editablePlaylistId ? 'editable' : ''} ${selected.has(track.id) ? 'selected' : ''} ${activeIndex === index ? 'keyboard-active' : ''}`} key={track.id} onClick={event => { if ((event.target as HTMLElement).closest('button, a, input, select, textarea, [role="button"]')) return; if (event.ctrlKey || event.metaKey || event.shiftKey) pick(index, event.shiftKey); else void play(index) }}>
+    {tracks.slice(virtual.start, virtual.end).map((track, offset) => { const index = virtual.start + offset; const current = playback?.id === track.id; return <div aria-current={current ? 'true' : undefined} className={`track-row ${current ? 'is-current' : ''} ${editablePlaylistId ? 'editable' : ''} ${selected.has(track.id) ? 'selected' : ''} ${activeIndex === index ? 'keyboard-active' : ''}`} key={track.id} onContextMenu={event => openTrackContextMenu(track, event)} onClick={event => { if ((event.target as HTMLElement).closest('button, a, input, select, textarea, [role="button"]')) return; if (event.ctrlKey || event.metaKey || event.shiftKey) pick(index, event.shiftKey); else void play(index) }}>
       <div className="track-main">
         <button className="track-cover-button" onClick={event => { if (event.ctrlKey || event.metaKey || event.shiftKey) pick(index, event.shiftKey); else void play(index) }} aria-label={`${current ? playback?.playing ? t('Пауза', 'Pause') : t('Продолжить', 'Resume') : t('Воспроизвести', 'Play')} ${track.title}`}>{current ? <span className={`track-playback-mark ${playback?.playing ? 'is-playing' : ''}`} title={playback?.playing ? t('Сейчас играет', 'Now playing') : t('На паузе', 'Paused')}>{playback?.loading ? <LoaderCircle size={14} className="spin" /> : playback?.playing ? <><i /><i /><i /></> : <Pause size={14} />}</span> : settings?.show_track_numbers !== false && <span className="track-num">{String(index + 1).padStart(2, '0')}</span>}{!compact && <Artwork item={track} />}</button>
         <span className="track-info"><button className="track-title-button" onClick={event => { if (event.ctrlKey || event.metaKey || event.shiftKey) pick(index, event.shiftKey); else void play(index) }}>{track.title}</button><ArtistCredits track={track} className="track-artist-button" english={english} />{listenerCounts?.[track.id] != null && <small className="community-listeners">{listenerLabel(listenerCounts[track.id],!!english)}</small>}</span>
       </div>
       <span className="track-genre">{track.genre || t('Трек', 'Track')}</span>
       <span className="track-duration">{duration(track.full_duration_ms || track.duration)}</span>
-      <div className="track-actions" ref={menu === track.id ? menuRoot : undefined}>
+      <div className="track-actions">
         {editablePlaylistId && <div className="queue-order"><button className="icon-button" disabled={index === 0} aria-label={`${t('Поднять', 'Move up')} ${track.title}`} onClick={() => void moveInPlaylist(index, index - 1)}><ArrowUp size={14} /></button><button className="icon-button" disabled={index === tracks.length - 1} aria-label={`${t('Опустить', 'Move down')} ${track.title}`} onClick={() => void moveInPlaylist(index, index + 1)}><ArrowDown size={14} /></button></div>}
         <button className={`icon-button ${isLiked(track.id) ? 'on' : ''}`} aria-label={isLiked(track.id) ? `${t('Убрать лайк', 'Unlike')}: ${track.title}` : `${t('Нравится', 'Like')}: ${track.title}`} title={isLiked(track.id) ? t('Убрать из понравившегося', 'Remove from likes') : t('Добавить в понравившееся', 'Add to likes')} onClick={() => void like(track)}><Heart size={17} fill={isLiked(track.id) ? 'currentColor' : 'none'} /></button>
         <ShareButton item={track} english={english} />
-        <button className="icon-button" data-menu-trigger aria-expanded={menu === track.id} aria-controls={menu === track.id ? `${menuPrefix}-${track.id}` : undefined} aria-label={`${t('Действия с', 'Actions for')} ${track.title}`} onClick={() => setMenu(menu === track.id ? null : track.id)}><MoreHorizontal size={19} /></button>
-        {menu === track.id && <div className="row-menu" id={`${menuPrefix}-${track.id}`}><button onClick={() => { setMenu(null); void api.station([track], 'track').then(() => queryClient.invalidateQueries({ queryKey: ['player'] })).catch(() => setError(t('Не удалось запустить волну', 'Could not start radio'))) }}><Disc3 size={15} /> {t('Волна по треку', 'Track radio')}</button><button onClick={() => { useApp.getState().openTrack(track.id, track.title); setMenu(null) }}><Music2 size={15} /> {t('Открыть трек', 'Open track')}</button><button onClick={() => { void api.enqueue(track); setMenu(null); void queryClient.invalidateQueries({ queryKey: ['player'] }) }}><Plus size={15} /> {t('В конец очереди', 'Add to queue')}</button><button onClick={() => { void api.enqueue(track, true); setMenu(null); void queryClient.invalidateQueries({ queryKey: ['player'] }) }}><ListMusic size={15} /> {t('Следующим', 'Play next')}</button><button onClick={() => void toggleRepost(track)} disabled={repostedTracks?.status !== 'ready'}><Repeat2 size={15} /> {repostedTracks?.status === 'ready' && repostedTracks.data.some(item => item.id === track.id) ? t('Убрать репост', 'Remove repost') : t('Репост', 'Repost')}</button><button onClick={() => setPlaylistMenu(playlistMenu === track.id ? null : track.id)}><Plus size={15} /> {t('Добавить в плейлист', 'Add to playlist')}</button>{playlistMenu === track.id && <div className="menu-subsection">{ownPlaylists?.status === 'ready' && ownPlaylists.data.map(list => <button key={list.id} onClick={() => void addToPlaylist(track, list.id)}>{list.title}</button>)}<form onSubmit={event => { event.preventDefault(); if (newPlaylist.trim()) void addToPlaylist(track) }}><input aria-label={t('Новый плейлист', 'New playlist')} placeholder={t('Новый плейлист', 'New playlist')} value={newPlaylist} onChange={event => setNewPlaylist(event.target.value)} /><button type="submit" disabled={!newPlaylist.trim()}>{t('Создать', 'Create')}</button></form></div>}{onRemoveEditorial && editorialRemovableIds?.includes(track.id) && <button disabled={editorialBusy} onClick={() => { setMenu(null); void onRemoveEditorial(track.id).catch(() => setError(t('Не удалось убрать трек.', 'Could not remove the track.'))) }}><X size={15} /> {t('Убрать из выбора редакции', 'Remove editorial pick')}</button>}{editablePlaylistId && <button onClick={() => void removeFromPlaylist(track)}><X size={15} /> {t('Удалить из плейлиста', 'Remove from playlist')}</button>}</div>}
+        <TrackActionMenu
+          track={track}
+          english={english}
+          size={19}
+          onSelect={() => pick(index, false)}
+          extraActions={
+            editablePlaylistId ? (
+              <button type="button" role="menuitem" onClick={() => void removeFromPlaylist(track)}>
+                <X size={15} /><span>{t('Удалить из плейлиста', 'Remove from playlist')}</span>
+              </button>
+            ) : undefined
+          }
+        />
       </div>
     </div> })}
     {virtual.end < tracks.length && <div className="virtual-spacer" style={{ height: (tracks.length - virtual.end) * rowHeight }} aria-hidden="true" />}
@@ -316,7 +307,7 @@ export function LibraryTracks({ tracks, filter, view }: { tracks: Track[]; filte
   const visible = useMemo(() => search ? tracks.filter(track => [track.title, artist(track), track.genre || ''].some(value => value.toLocaleLowerCase().includes(search))) : tracks, [tracks, search])
   if (!visible.length) return <Empty message={search ? english ? 'Nothing found' : 'Ничего не найдено' : english ? 'Nothing here yet' : 'Здесь пока пусто'} />
   if (view === 'list') return <TrackRows tracks={visible} />
-  const renderCard = (track: Track, index: number) => <article className="card share-card"><button className="card-open" onClick={() => void api.play(visible, index).then(() => queryClient.invalidateQueries({ queryKey: ['player'] }))}><Artwork item={track} size="card" /><strong>{track.title}</strong><small>{artist(track)}</small></button><ShareButton item={track} english={english} className="card-share" /></article>
+  const renderCard = (track: Track, index: number) => <article className="card share-card" onContextMenu={event => openTrackContextMenu(track, event)}><button className="card-open" onClick={() => void api.play(visible, index).then(() => queryClient.invalidateQueries({ queryKey: ['player'] }))}><Artwork item={track} size="card" /><strong>{track.title}</strong><small>{artist(track)}</small></button><ShareButton item={track} english={english} className="card-share" /></article>
   return visible.length > 200 ? <VirtualCardGrid items={visible} className="library-grid" renderCard={renderCard} /> : <div className="cards library-grid">{visible.map((track, index) => <Fragment key={track.id}>{renderCard(track, index)}</Fragment>)}</div>
 }
 
@@ -344,64 +335,6 @@ export function LibraryPlaylists({ playlists, filter, view }: { playlists: Playl
   if (view === 'grid') return <PlaylistCards playlists={visible} />
   if (visible.length > 200) return <VirtualPlaylistList playlists={visible} english={english} />
   return <div className="library-playlist-list">{visible.map(list => <PlaylistListRow key={list.id} list={list} english={english} />)}</div>
-}
-
-function HomePage() {
-  const queryClient = useQueryClient()
-  const { data } = useTracks('discover')
-  const { data: likes } = useTracks('likes')
-  const { data: history } = useTracks('history')
-  const { data: fresh } = useTracks('following')
-  const { data: playlists } = useQuery({ queryKey: ['playlists', 'liked'], queryFn: () => api.playlists('liked'), refetchInterval: result => dataRefreshInterval(result.state.data) })
-  const { data: ownPlaylists } = useQuery({ queryKey: ['playlists', 'mine'], queryFn: () => api.playlists('mine'), refetchInterval: result => dataRefreshInterval(result.state.data) })
-  const { data: settings } = useQuery({ queryKey: ['settings'], queryFn: api.settings })
-  const english = settings?.language === 'English'
-  const likedTracks = likes?.status === 'ready' ? likes.data : []
-  const historyTracks = history?.status === 'ready' ? history.data : []
-  const freshTracks = fresh?.status === 'ready' ? fresh.data : []
-  const quickPicks = (settings?.quick_access || []).flatMap(item => {
-    const target = quickAccessTarget(item)
-    return target ? [target] : []
-  })
-  const [waveTracks, setWaveTracks] = useState<Track[]>([])
-  const { data: wavePlayer } = useQuery({ queryKey: ['player'], queryFn: api.player })
-  const displayedWave = wavePlayer?.waveActive
-    ? wavePlayer.queue.slice(wavePlayer.current ?? 0, (wavePlayer.current ?? 0) + 6)
-    : waveTracks.slice(0, 6)
-  const [waveBusy, setWaveBusy] = useState(false)
-  const [waveError, setWaveError] = useState('')
-  const waveVariation = useRef(Math.floor(Date.now() / 60_000))
-  const startWave = async () => {
-    if (!likedTracks.length || waveBusy) return
-    setWaveBusy(true); setWaveError('')
-    try {
-      const tracks = await api.myWave(likedTracks, waveVariation.current++)
-      setWaveTracks(tracks)
-      if (api.preview) await api.play(tracks, 0)
-      await queryClient.invalidateQueries({ queryKey: ['player'] })
-    } catch (cause) { setWaveError(String(cause)) }
-    finally { setWaveBusy(false) }
-  }
-  const openLibrary = (tab: 'tracks' | 'playlists' | 'albums' | 'history') => { if (tab === 'history') { useApp.getState().setPage('history'); return }; useApp.getState().setLibraryTab(tab); useApp.getState().setPage('library') }
-  return <div className="page-content">
-    <section className="quick-picks" aria-label={english ? 'Quick picks' : 'Быстрый выбор'}><div className="quick-picks-heading"><h2>{english ? 'Quick picks' : 'Быстрый выбор'}</h2><p>{english ? 'Your pinned music, in the same order as the sidebar.' : 'Твои закрепления — в том же порядке, что и в сайдбаре.'}</p></div>{quickPicks.length ? <div className="quick-picks-grid">{quickPicks.map(target => <button key={`${target.kind}-${target.id}`} className="quick-pick" onClick={() => target.kind === 'track' ? useApp.getState().openTrack(target.id, target.title) : useApp.getState().openPlaylist(target.id, target.title)}><Artwork item={{ id: target.id, title: target.title, artwork_url: target.artwork_url }} /><span><strong>{target.title}</strong><small>{target.artist} · {target.kind === 'track' ? english ? 'Song' : 'Песня' : target.kind === 'album' ? english ? 'Album' : 'Альбом' : english ? 'Playlist' : 'Плейлист'}</small></span><ChevronRight size={17} /></button>)}</div> : <p className="quick-picks-empty">{english ? 'Pin a song, album or playlist to keep it here.' : 'Закрепи песню, альбом или плейлист — они появятся здесь.'}</p>}</section>
-    <div className="my-wave"><div className="my-wave-copy"><span className="page-kicker">VEIRUNE / {english ? 'FOR YOU' : 'ДЛЯ ТЕБЯ'}</span><WaveGreeting english={!!english} /><p>{english ? 'Learns from your likes, listening, skips and the time of day. The queue keeps playing.' : 'Учитывает лайки, прослушивания, пропуски и время суток. Очередь пополняется сама.'}</p>{settings && <WaveModes settings={settings} english={!!english} />}{wavePlayer?.waveActive && <small>{english ? 'Playing your wave' : 'Сейчас играет твоя волна'}</small>}</div><button className="primary-button" disabled={waveBusy || !likedTracks.length} onClick={() => void startWave()}>{waveBusy ? <LoaderCircle className="spin" size={17} /> : <Play size={17} fill="currentColor" />}<span>{waveBusy ? english ? 'Finding tracks…' : 'Подбираем треки…' : wavePlayer?.waveActive || waveTracks.length ? english ? 'New wave' : 'Новая волна' : english ? 'Start My Wave' : 'Включить мою волну'}</span></button></div>
-    {!likedTracks.length && likes?.status === 'ready' && <p className="muted">{english ? 'Like a few tracks to start your wave.' : 'Лайкни несколько треков, чтобы запустить волну.'}</p>}
-    {waveError && <p className="error-text" role="alert">{waveError}</p>}
-    {displayedWave.length > 0 && <TrackRows tracks={displayedWave} onPlay={index => wavePlayer?.waveActive
-      ? api.transport('skip_to', undefined, (wavePlayer.current ?? 0) + index)
-      : api.play(waveTracks, index, true)} />}
-    {settings?.show_community !== false && <CommunityHomeSection english={!!english} />}
-    {historyTracks.length > 0 && <><SectionTitle title={english ? 'Continue listening' : 'Продолжить слушать'} subtitle={english ? 'Recently played' : 'Недавно прослушанное'} action={english ? 'History' : 'Вся история'} onAction={() => openLibrary('history')} /><TrackRows tracks={historyTracks.slice(0, 6)} /></>}
-    {freshTracks.length > 0 && <><SectionTitle title={english ? 'From your artists' : 'Новое от подписок'} subtitle={english ? 'Tracks from artists you follow' : 'Треки авторов, на которых ты подписан'} /><TrackRows tracks={freshTracks.slice(0, 6)} /></>}
-    <SectionTitle title={english ? 'On rotation' : 'Сейчас в эфире'} subtitle={english ? 'A good place to start' : 'Подборка для хорошего начала'} />
-    <Status value={data}>{tracks => <TrackRows tracks={tracks.slice(0, 6)} recommended />}</Status>
-    {likedTracks.length > 0 && <><SectionTitle title={english ? 'Your likes' : 'Твои лайки'} action={english ? 'All likes' : 'Все лайки'} onAction={() => openLibrary('tracks')} /><TrackRows tracks={likedTracks.slice(0, 6)} /></>}
-    {(playlists?.status !== 'ready' || playlists.data.some(item => !(item.is_album || item.playlist_type === 'album' || item.set_type === 'album'))) && <><SectionTitle title={english ? 'Saved playlists' : 'Сохранённые плейлисты'} subtitle={english ? 'All in one place' : 'Собранное в одном месте'} action={english ? 'Open library' : 'Все плейлисты'} onAction={() => openLibrary('playlists')} /><Status value={playlists}>{items => <PlaylistCards playlists={items.filter(item => !(item.is_album || item.playlist_type === 'album' || item.set_type === 'album')).slice(0, 5)} />}</Status></>}
-    {ownPlaylists?.status === 'ready' && ownPlaylists.data.some(item => !(item.is_album || item.playlist_type === 'album' || item.set_type === 'album')) && <><SectionTitle title={english ? 'Created by you' : 'Создано тобой'} action={english ? 'All playlists' : 'Все плейлисты'} onAction={() => openLibrary('playlists')} /><PlaylistCards playlists={ownPlaylists.data.filter(item => !(item.is_album || item.playlist_type === 'album' || item.set_type === 'album')).slice(0, 5)} /></>}
-    {ownPlaylists?.status === 'ready' && ownPlaylists.data.some(item => item.is_album || item.playlist_type === 'album' || item.set_type === 'album') && <><SectionTitle title={english ? 'Your albums' : 'Твои альбомы'} action={english ? 'All albums' : 'Все альбомы'} onAction={() => openLibrary('albums')} /><PlaylistCards playlists={ownPlaylists.data.filter(item => item.is_album || item.playlist_type === 'album' || item.set_type === 'album').slice(0, 5)} /></>}
-    {playlists?.status === 'ready' && playlists.data.some(item => item.is_album || item.playlist_type === 'album' || item.set_type === 'album') && <><SectionTitle title={english ? 'Saved albums' : 'Сохранённые альбомы'} action={english ? 'All albums' : 'Все альбомы'} onAction={() => openLibrary('albums')} /><PlaylistCards playlists={playlists.data.filter(item => item.is_album || item.playlist_type === 'album' || item.set_type === 'album').slice(0, 5)} /></>}
-  </div>
 }
 
 export function SectionTitle({ title, subtitle, action, onAction }: { title: string; subtitle?: string; action?: string; onAction?: () => void }) {
@@ -442,9 +375,9 @@ function LibraryPage() {
       await queryClient.invalidateQueries({ queryKey: ['player'] })
     } catch (cause) { setError(String(cause)) }
   }
-  const labels = { dislikes: t('Дизлайки', 'Dislikes'), overview: t('Библиотека', 'Library'), tracks: t('Песни', 'Songs'), playlists: t('Плейлисты', 'Playlists'), liked_playlists: t('Любимые плейлисты', 'Liked playlists'), albums: t('Альбомы', 'Albums'), artists: t('Исполнители', 'Artists'), stations: t('Станции', 'Stations'), uploads: t('Мои загрузки', 'My uploads'), history: t('История', 'History') }
-  useEffect(() => { setFilter(''); setView(tab === 'tracks' || tab === 'history' || tab === 'uploads' ? 'list' : 'grid') }, [tab])
-  return <div className="page-content library-section">{tab === 'tracks' ? <div className="library-songs-hero"><span className="library-songs-cover"><Heart size={54} fill="currentColor" strokeWidth={1.5} /></span><div><small>{t('ТВОЯ КОЛЛЕКЦИЯ', 'YOUR COLLECTION')}</small><h1>{t('Любимые песни', 'Favorite songs')}</h1><p>{songs.length} {t('треков', 'songs')} · {duration(songs.reduce((total, track) => total + (track.full_duration_ms || track.duration || 0), 0))}</p><div className="library-songs-actions"><button className="primary-button" disabled={!songs.length} onClick={() => void playSongs()}>{playingSongs && collectionPlayer?.playing ? <Pause size={16} /> : <Play size={16} />}{playingSongs ? collectionPlayer?.playing ? t('Пауза', 'Pause') : t('Продолжить', 'Resume') : t('Слушать', 'Play')}</button><button className="secondary-button" disabled={!songs.length} title={t('Перемешать всё', 'Shuffle all')} aria-label={t('Перемешать все любимые песни', 'Shuffle all favorite songs')} onClick={() => void playSongs(true)}><Shuffle size={16} /></button></div></div></div> : <div className="library-section-heading"><span>{t('Твоя библиотека', 'Your Library')}</span><h1>{labels[tab]}</h1></div>}{tab !== 'overview' && tab !== 'stations' && <div className="library-toolbar"><input aria-label={t('Фильтр медиатеки', 'Filter library')} placeholder={t('Найти в этом разделе…', 'Find in this section…')} value={filter} onChange={event => setFilter(event.target.value)} />{tab !== 'dislikes' && <div role="group" aria-label={t('Вид медиатеки', 'Library view')}><button className={view === 'list' ? 'active' : ''} onClick={() => setView('list')}>{t('Список', 'List')}</button><button className={view === 'grid' ? 'active' : ''} onClick={() => setView('grid')}>{t('Сетка', 'Grid')}</button></div>}</div>}{tab === 'overview' ? <LibraryOverview /> : tab === 'tracks' ? <Status value={tracks}>{items => <LibraryTracks tracks={items} filter={filter} view={view} />}</Status> : tab === 'playlists' ? <><form className="playlist-create" onSubmit={event => { event.preventDefault(); void create() }}><input aria-label={t('Название нового плейлиста', 'New playlist name')} placeholder={t('Название нового плейлиста', 'New playlist name')} value={name} onChange={event => setName(event.target.value)} /><button className="secondary-button" disabled={!name.trim()} type="submit"><Plus size={16} /> {t('Создать', 'Create')}</button></form>{error && <p className="error-text">{error}</p>}<Status value={libraryCollections([likedLists, lists], false)}>{items => <LibraryPlaylists playlists={items} filter={filter} view={view} />}</Status></> : tab === 'dislikes' ? <DislikedTracks filter={filter} /> : tab === 'artists' ? <Status value={followed}>{items => { const visible = items.filter(user => user.username.toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase())); return visible.length ? <div className="artist-grid">{visible.map(user => <button className="artist-card" key={user.id} onClick={() => useApp.getState().openArtist(user.id, user.username)}>{user.avatar_url ? <RemoteImage className="artist-avatar" src={user.avatar_url} pixels={160} alt="" loading="lazy" /> : <span className="artist-avatar">{user.username.slice(0, 1).toUpperCase()}</span>}<strong>{user.username}</strong><small>{user.followers_count} {t('подписчиков', 'followers')}</small></button>)}</div> : <Empty message={filter ? t('Ничего не найдено', 'Nothing found') : t('Подписок пока нет', 'No followed artists yet')} /> }}</Status> : <LibraryExtra tab={tab} filter={filter} view={view} />}</div>
+  const labels = { dislikes: t('Дизлайки', 'Dislikes'), overview: t('Библиотека', 'Library'), tracks: t('Песни', 'Songs'), superlikes: t('Суперлайки', 'Superlikes'), playlists: t('Плейлисты', 'Playlists'), liked_playlists: t('Любимые плейлисты', 'Liked playlists'), albums: t('Альбомы', 'Albums'), artists: t('Исполнители', 'Artists'), stations: t('Станции', 'Stations'), uploads: t('Мои загрузки', 'My uploads'), history: t('История', 'History') }
+  useEffect(() => { setFilter(''); setView(tab === 'tracks' || tab === 'superlikes' || tab === 'history' || tab === 'uploads' ? 'list' : 'grid') }, [tab])
+  return <div className="page-content library-section">{tab !== 'overview' && <div className="v-lib-back-row"><button type="button" className="v-lib-back-btn" onClick={() => useApp.getState().setLibraryTab('overview')}><ArrowLeft size={15} /><span>{t('Библиотека', 'Library')}</span></button></div>}{tab === 'tracks' ? <div className="library-songs-hero"><span className="library-songs-cover"><Heart size={54} fill="currentColor" strokeWidth={1.5} /></span><div><small>{t('ТВОЯ КОЛЛЕКЦИЯ', 'YOUR COLLECTION')}</small><h1>{t('Любимые песни', 'Favorite songs')}</h1><p>{songs.length} {t('треков', 'songs')} · {duration(songs.reduce((total, track) => total + (track.full_duration_ms || track.duration || 0), 0))}</p><div className="library-songs-actions"><button className="primary-button" disabled={!songs.length} onClick={() => void playSongs()}>{playingSongs && collectionPlayer?.playing ? <Pause size={16} /> : <Play size={16} />}{playingSongs ? collectionPlayer?.playing ? t('Пауза', 'Pause') : t('Продолжить', 'Resume') : t('Слушать', 'Play')}</button><button className="secondary-button" disabled={!songs.length} title={t('Перемешать всё', 'Shuffle all')} aria-label={t('Перемешать все любимые песни', 'Shuffle all favorite songs')} onClick={() => void playSongs(true)}><Shuffle size={16} /></button></div></div></div> : tab !== 'overview' ? <div className="library-section-heading"><span>{t('Твоя библиотека', 'Your Library')}</span><h1>{labels[tab]}</h1></div> : null}{tab !== 'overview' && tab !== 'stations' && <div className="library-toolbar"><input aria-label={t('Фильтр медиатеки', 'Filter library')} placeholder={t('Найти в этом разделе…', 'Find in this section…')} value={filter} onChange={event => setFilter(event.target.value)} />{tab !== 'dislikes' && <div role="group" aria-label={t('Вид медиатеки', 'Library view')}><button className={view === 'list' ? 'active' : ''} onClick={() => setView('list')}>{t('Список', 'List')}</button><button className={view === 'grid' ? 'active' : ''} onClick={() => setView('grid')}>{t('Сетка', 'Grid')}</button></div>}</div>}{tab === 'overview' ? <LibraryOverview /> : tab === 'tracks' ? <Status value={tracks}>{items => <LibraryTracks tracks={items} filter={filter} view={view} />}</Status> : tab === 'playlists' ? <><form className="playlist-create" onSubmit={event => { event.preventDefault(); void create() }}><input aria-label={t('Название нового плейлиста', 'New playlist name')} placeholder={t('Название нового плейлиста', 'New playlist name')} value={name} onChange={event => setName(event.target.value)} /><button className="secondary-button" disabled={!name.trim()} type="submit"><Plus size={16} /> {t('Создать', 'Create')}</button></form>{error && <p className="error-text">{error}</p>}<Status value={libraryCollections([likedLists, lists], false)}>{items => <LibraryPlaylists playlists={items} filter={filter} view={view} />}</Status></> : tab === 'dislikes' ? <DislikedTracks filter={filter} /> : tab === 'artists' ? <Status value={followed}>{items => { const visible = items.filter(user => user.username.toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase())); return visible.length ? <div className="artist-grid">{visible.map(user => <button className="artist-card" key={user.id} onClick={() => useApp.getState().openArtist(user.id, user.username)}>{user.avatar_url ? <RemoteImage className="artist-avatar" src={user.avatar_url} pixels={160} alt="" loading="lazy" /> : <span className="artist-avatar">{user.username.slice(0, 1).toUpperCase()}</span>}<strong>{user.username}</strong><small>{user.followers_count} {t('подписчиков', 'followers')}</small></button>)}</div> : <Empty message={filter ? t('Ничего не найдено', 'Nothing found') : t('Подписок пока нет', 'No followed artists yet')} /> }}</Status> : <LibraryExtra tab={tab} filter={filter} view={view} />}</div>
 }
 
 const genres = ['Electronic', 'Hip-hop & Rap', 'Alternative Rock', 'Ambient'] as const
@@ -610,7 +543,7 @@ function SimilarTrackShelf({ tracks, title, subtitle }: { tracks: Track[]; title
   const english = useEnglish()
   const [error, setError] = useState('')
   if (!tracks.length) return null
-  return <div className="similar-shelf"><div className="similar-shelf-heading"><div><h3>{title}</h3><p>{subtitle}</p></div><span>{tracks.length}</span></div>{error && <p className="error-text" role="alert">{error}</p>}<div className="similar-track-strip">{tracks.slice(0, 16).map((track, index) => <article className="similar-track-card" key={track.id}><button className="similar-track-cover" aria-label={`${english ? 'Play' : 'Слушать'} ${track.title}`} onClick={() => void api.play(tracks, index, true).then(() => queryClient.invalidateQueries({ queryKey: ['player'] })).catch(cause => setError(String(cause)))}><Artwork item={track} size="card" /><span><Play size={19} fill="currentColor" /></span></button><button className="similar-track-title" onClick={() => useApp.getState().openTrack(track.id, track.title)}>{track.title}</button><small>{artist(track)}</small>{track.playback_count != null && <small>{track.playback_count.toLocaleString(english ? 'en-US' : 'ru-RU')} {english ? 'plays' : 'прослушиваний'}</small>}</article>)}</div></div>
+  return <div className="similar-shelf"><div className="similar-shelf-heading"><div><h3>{title}</h3><p>{subtitle}</p></div><span>{tracks.length}</span></div>{error && <p className="error-text" role="alert">{error}</p>}<Rail className="similar-track-strip" english={english}>{tracks.map((track, index) => <article className="similar-track-card" key={track.id} onContextMenu={event => openTrackContextMenu(track, event)}><button className="similar-track-cover" aria-label={`${english ? 'Play' : 'Слушать'} ${track.title}`} onClick={() => void api.play(tracks, index, true).then(() => queryClient.invalidateQueries({ queryKey: ['player'] })).catch(cause => setError(String(cause)))}><Artwork item={track} size="card" /><span><Play size={19} fill="currentColor" /></span></button><button className="similar-track-title" onClick={() => useApp.getState().openTrack(track.id, track.title)}>{track.title}</button><small>{artist(track)}</small>{track.playback_count != null && <small>{track.playback_count.toLocaleString(english ? 'en-US' : 'ru-RU')} {english ? 'plays' : 'прослушиваний'}</small>}</article>)}</Rail></div>
 }
 
 function TrackLinerNotes({ track, english }: { track: Track; english: boolean }) {
@@ -621,7 +554,7 @@ function TrackLinerNotes({ track, english }: { track: Track; english: boolean })
     : null
   const description = track.description?.trim()
   const lengthy = !!description && description.length > 420
-  return <section className="detail-content-panel track-liner-notes">
+  return <section className="detail-content-panel track-liner-notes" onContextMenu={event => openTrackContextMenu(track, event)}>
     <div className="track-liner-stats">
       {track.playback_count != null && <span><strong>{track.playback_count.toLocaleString(english ? 'en-US' : 'ru-RU')}</strong>{t('прослушиваний', 'plays')}</span>}
       {track.likes_count != null && <span><strong>{track.likes_count.toLocaleString(english ? 'en-US' : 'ru-RU')}</strong>{t('лайков', 'likes')}</span>}
@@ -652,7 +585,7 @@ function TrackPage({ id }: { id: number }) {
   const repost = async (track: Track) => { try { await api.repost('track', track.id, !isReposted); await queryClient.invalidateQueries({ queryKey: ['tracks', 'reposts'] }) } catch (cause) { setError(String(cause)) } }
   const pin = async (track: Track) => { try { await api.toggleQuickAccess({ track: { id: track.id, title: track.title, artist: artist(track), artwork_url: cover(track) || null } }); await queryClient.invalidateQueries({ queryKey: ['settings'] }) } catch (cause) { setError(String(cause)) } }
   return <div className="page-content detail-page"><Status value={data}>{track => <>
-    <section className="track-detail detail-hero">
+    <section className="track-detail detail-hero" onContextMenu={event => openTrackContextMenu(track, event)}>
       <div className="detail-cover"><Artwork item={track} size="hero" /></div>
       <div className="track-detail-copy">
         <span className="detail-kicker">{t('ТРЕК', 'TRACK')}{track.genre ? ' · ' + track.genre : ''}</span>
@@ -679,8 +612,8 @@ function TrackPage({ id }: { id: number }) {
     </section>
     <TrackLinerNotes key={track.id} track={track} english={english} />
     {error && <p className="error-text">{error}</p>}
-    <section className="detail-content-panel detail-similar"><div className="track-similar-heading"><SectionTitle title={t('Похожее', 'Similar')} subtitle={t('Музыка рядом по звучанию и настроению', 'Music with a similar sound and mood')} />{related?.status === 'ready' && related.data.some(item => item.id !== track.id) && <button className="secondary-button" onClick={() => void api.play(related.data.filter(item => item.id !== track.id), 0, true).then(() => queryClient.invalidateQueries({ queryKey: ['player'] })).catch(cause => setError(String(cause)))}><Play size={14} fill="currentColor" /> {t('Слушать всё', 'Play all')}</button>}</div><Status value={related}>{items => { const candidates = items.filter(item => item.id !== track.id); const sameArtist = candidates.filter(item => (track.user?.id != null && item.user?.id === track.user.id) || sameArtistName(artist(item), artist(track))); const otherArtists = candidates.filter(item => !sameArtist.includes(item)); return candidates.length ? <><SimilarTrackShelf tracks={sameArtist.length ? sameArtist : candidates} title={sameArtist.length ? t('Этого артиста', 'From this artist') : t('Продолжить слушать', 'Keep listening')} subtitle={sameArtist.length ? t('Другие треки автора', 'More from the same artist') : t('Треки рядом по настроению', 'More music in this mood')} /><SimilarTrackShelf tracks={otherArtists} title={t('Другие авторы', 'Other artists')} subtitle={t('Ещё может понравиться', 'More to explore')} /></> : <Empty message={t('Похожих треков пока нет', 'No similar tracks yet')} /> }}</Status></section>
-    <div className="track-community-grid"><div className="track-community-main"><TrackComments track={track} /><TrackCreatorTools track={track} /></div><aside className="track-community-side"><section className="track-uploader-card"><span className="detail-kicker">{t('ОПУБЛИКОВАЛ', 'UPLOADED BY')}</span><button className="track-uploader-person" onClick={() => track.user?.id && useApp.getState().openArtist(track.user.id, track.user.username)}>{track.user?.avatar_url ? <RemoteImage src={track.user.avatar_url} pixels={160} alt="" loading="lazy" /> : <span className="track-uploader-avatar">{(track.user?.username || '?').slice(0, 1).toUpperCase()}</span>}<strong>{track.user?.username || t('Неизвестный автор', 'Unknown artist')}</strong><ChevronRight size={17} /></button></section>{related?.status === 'ready' && related.data.some(item => item.id !== track.id) && <section className="track-side-related"><h3>{t('Дальше слушать', 'Up next')}</h3>{related.data.filter(item => item.id !== track.id).slice(0, 5).map(item => <button key={item.id} className="track-side-row" onClick={() => useApp.getState().openTrack(item.id, item.title)}><Artwork item={item} size="row" /><span><strong>{item.title}</strong><small>{artist(item)}</small></span><ChevronRight size={14} /></button>)}</section>}</aside></div>
+    <section className="detail-content-panel detail-similar" onContextMenu={event => openTrackContextMenu(track, event)}><div className="track-similar-heading"><SectionTitle title={t('Похожее', 'Similar')} subtitle={t('Музыка рядом по звучанию и настроению', 'Music with a similar sound and mood')} />{related?.status === 'ready' && related.data.some(item => item.id !== track.id) && <button className="secondary-button" onClick={() => void api.play(related.data.filter(item => item.id !== track.id), 0, true).then(() => queryClient.invalidateQueries({ queryKey: ['player'] })).catch(cause => setError(String(cause)))}><Play size={14} fill="currentColor" /> {t('Слушать всё', 'Play all')}</button>}</div><Status value={related}>{items => { const candidates = items.filter(item => item.id !== track.id); const sameArtist = candidates.filter(item => (track.user?.id != null && item.user?.id === track.user.id) || sameArtistName(artist(item), artist(track))); const otherArtists = candidates.filter(item => !sameArtist.includes(item)); return candidates.length ? <><SimilarTrackShelf tracks={sameArtist.length ? sameArtist : candidates} title={sameArtist.length ? t('Этого артиста', 'From this artist') : t('Продолжить слушать', 'Keep listening')} subtitle={sameArtist.length ? t('Другие треки автора', 'More from the same artist') : t('Треки рядом по настроению', 'More music in this mood')} /><SimilarTrackShelf tracks={otherArtists} title={t('Другие авторы', 'Other artists')} subtitle={t('Ещё может понравиться', 'More to explore')} /></> : <Empty message={t('Похожих треков пока нет', 'No similar tracks yet')} /> }}</Status></section>
+    <div className="track-community-grid"><div className="track-community-main"><TrackComments track={track} /><TrackCreatorTools track={track} /></div><aside className="track-community-side"><section className="track-uploader-card"><span className="detail-kicker">{t('ОПУБЛИКОВАЛ', 'UPLOADED BY')}</span><button className="track-uploader-person" onClick={() => track.user?.id && useApp.getState().openArtist(track.user.id, track.user.username)}>{track.user?.avatar_url ? <RemoteImage src={track.user.avatar_url} pixels={160} alt="" loading="lazy" /> : <span className="track-uploader-avatar">{(track.user?.username || '?').slice(0, 1).toUpperCase()}</span>}<strong>{track.user?.username || t('Неизвестный автор', 'Unknown artist')}</strong><ChevronRight size={17} /></button></section>{related?.status === 'ready' && related.data.some(item => item.id !== track.id) && <section className="track-side-related"><h3>{t('Дальше слушать', 'Up next')}</h3>{related.data.filter(item => item.id !== track.id).slice(0, 5).map(item => <button key={item.id} className="track-side-row" onContextMenu={event => openTrackContextMenu(item, event)} onClick={() => useApp.getState().openTrack(item.id, item.title)}><Artwork item={item} size="row" /><span><strong>{item.title}</strong><small>{artist(item)}</small></span><ChevronRight size={14} /></button>)}</section>}</aside></div>
   </>}</Status></div>
 }
 
@@ -834,7 +767,15 @@ function SettingsPage() {
     finally { setAccountBusy(false) }
   }
   const english = data?.language === 'English'
-  const sections: { id: SettingsSection; label: string; en: string }[] = [{ id: 'general', label: 'Общее', en: 'General' }, { id: 'appearance', label: 'Оформление', en: 'Appearance' }, { id: 'sound', label: 'Звук', en: 'Sound' }, { id: 'integrations', label: 'Интеграции', en: 'Integrations' }, { id: 'storage', label: 'Хранилище', en: 'Storage' }, { id: 'account', label: 'Аккаунт', en: 'Account' }, ...(isAdmin ? [{ id: 'users' as const, label: 'Управление пользователями', en: 'User management' }] : [])]
+  const sections: { id: SettingsSection; label: string; en: string; desc: string; descEn: string; icon: ReactNode }[] = [
+    { id: 'general', label: 'Общее', en: 'General', desc: 'Язык, запуск и поведение окна.', descEn: 'Language, startup and window behaviour.', icon: <Settings2 size={16} /> },
+    { id: 'appearance', label: 'Оформление', en: 'Appearance', desc: 'Тема, фон, интерфейс и текст песен.', descEn: 'Theme, wallpaper, layout and lyrics.', icon: <Palette size={16} /> },
+    { id: 'sound', label: 'Звук', en: 'Sound', desc: 'Воспроизведение, громкость и эквалайзер.', descEn: 'Playback, loudness and equalizer.', icon: <AudioLines size={16} /> },
+    { id: 'integrations', label: 'Интеграции', en: 'Integrations', desc: 'Discord, Spotify и Яндекс Музыка.', descEn: 'Discord, Spotify and Yandex Music.', icon: <WandSparkles size={16} /> },
+    { id: 'storage', label: 'Хранилище', en: 'Storage', desc: 'Кэш, загрузки и занятое место.', descEn: 'Cache, downloads and disk usage.', icon: <Database size={16} /> },
+    { id: 'account', label: 'Аккаунт', en: 'Account', desc: 'Профиль, приватность и подключение телефона.', descEn: 'Profile, privacy and phone connection.', icon: <UserRound size={16} /> },
+    ...(isAdmin ? [{ id: 'users' as const, label: 'Пользователи', en: 'Users', desc: 'Доступ к приложению и состояние сервера.', descEn: 'App access and server status.', icon: <Users size={16} /> }] : []),
+  ]
   const settingItems: { id: SettingsSection; label: string; en: string; heading: string; terms?: string }[] = [
     { id: 'general', label: 'Язык', en: 'Language', heading: 'Общее' },
     { id: 'general', label: 'Стартовая страница', en: 'Start page', heading: 'Общее' },
@@ -870,38 +811,93 @@ function SettingsPage() {
     requestAnimationFrame(() => requestAnimationFrame(() => {
       const englishHeadings: Record<string, string> = { 'Приватность лидерборда': 'Leaderboard privacy', 'Общее': 'General', 'Тема': 'Theme', 'Текст песен': 'Lyrics', 'Фоновое изображение': 'Background image', 'Видимость фона': 'Wallpaper visibility', 'Производительность': 'Performance', 'Шрифт': 'Font', 'Воспроизведение': 'Playback', 'Эквалайзер': 'Equalizer', 'Мини-плеер': 'Mini player', 'Импорт из Spotify': 'Import from Spotify', 'Импорт из Яндекс Музыки': 'Import from Yandex Music', 'Хранилище': 'Storage', 'Аккаунт SoundCloud': 'SoundCloud account', 'Управление пользователями': 'User management', 'Обновления приложения': 'Application updates' }
       const name = english ? englishHeadings[item.heading] || item.heading : item.heading
-      const heading = [...document.querySelectorAll<HTMLElement>('.settings-body h3')].find(node => node.textContent?.toLocaleLowerCase().includes(name.toLocaleLowerCase()))
-      heading?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      const heading = [...document.querySelectorAll<HTMLElement>('.settings-body h3, .settings-body h4, .settings-body summary')].find(node => node.textContent?.toLocaleLowerCase().includes(name.toLocaleLowerCase()))
+      if (!heading) return
+      let details = heading.closest('details')
+      while (details) {
+        details.open = true
+        details = details.parentElement?.closest('details') ?? null
+      }
+      heading.scrollIntoView({ behavior: 'smooth', block: 'start' })
     }))
   }
-  return <div className="page-content settings-page"><div className="settings-heading"><SectionTitle title={english ? 'Settings' : 'Настройки'} subtitle={english ? 'Find and adjust Veirune to your liking' : 'Настрой Veirune под себя'} /><label className="settings-search"><Search size={17} /><input value={settingsSearch} onChange={event => setSettingsSearch(event.target.value)} placeholder={english ? 'Search settings…' : 'Поиск по настройкам…'} aria-label={english ? 'Search settings' : 'Поиск по настройкам'} />{settingsSearch && <button aria-label={english ? 'Clear search' : 'Очистить поиск'} onClick={() => setSettingsSearch('')}><X size={16} /></button>}</label></div>{settingsSearch.trim() && <div className="settings-search-results">{matchingSettings.length ? matchingSettings.map(item => <button key={item.id + item.label} onClick={() => openSetting(item)}><Search size={15} /><span>{english ? item.en : item.label}<small>{english ? sections.find(section => section.id === item.id)?.en : sections.find(section => section.id === item.id)?.label}</small></span><ArrowRight size={15} /></button>) : <p>{english ? 'No matching settings' : 'Ничего не найдено'}</p>}</div>}<div className="settings-layout"><nav className="settings-nav" aria-label={english ? 'Settings sections' : 'Разделы настроек'}>{sections.map(item => <button key={item.id} className={section === item.id ? 'active' : ''} onClick={() => { setSection(item.id); setSettingsSearch('') }}>{english ? item.en : item.label}<ChevronRight size={15} /></button>)}</nav><div className="settings-body">
-    {section === 'account' && data && <LeaderboardPrivacy settings={data} />}
-    {section === 'account' && <div className="settings-card"><h3>{english ? 'SoundCloud account' : 'Аккаунт SoundCloud'}</h3><p>{connection?.status === 'signed_in' ? english ? 'You are signed in to SoundCloud.' : 'Вы вошли в SoundCloud.' : english ? 'Interface preview.' : 'Предпросмотр интерфейса.'}</p>
-      {account?.status === 'ready' && <div className="account-details">{account.data.avatar_url ? <RemoteImage src={account.data.avatar_url} pixels={160} alt="" /> : <span className="account-avatar"><Music2 size={22} /></span>}<div><strong>{account.data.username}</strong><span>SoundCloud ID {account.data.id}{account.data.followers_count != null ? ` · ${account.data.followers_count} ${english ? 'followers' : 'подписчиков'}` : ''}</span></div></div>}
-      {connection?.status === 'signed_in' && <button className="secondary-button" disabled={accountBusy} onClick={() => void accountAction(api.signOut)}>{english ? 'Sign out' : 'Выйти из аккаунта'}</button>}
-    </div>}
-    {section === 'account' && connection?.status === 'signed_in' && <div className="settings-card"><h3>{english ? 'Connect your phone' : 'Подключить телефон'}</h3><p>{english ? 'Open Veirune on your phone, choose Connect with PC and enter its code here. Confirm the same account in the browser.' : 'Открой Veirune на телефоне, выбери «Подключить с ПК» и введи здесь его код. Подтверди тот же аккаунт в браузере.'}</p><form className="inline-form" onSubmit={event => { event.preventDefault(); setAccountBusy(true); setError(''); setPhoneMessage(''); void api.pairMobile(phoneCode).then(result => { setPhoneCode(''); setPhoneMessage(english ? `Phone connected: ${result.username}` : `Телефон подключён: ${result.username}`) }).catch(cause => setError(String(cause))).finally(() => setAccountBusy(false)) }}><input aria-label={english ? 'Phone code' : 'Код с телефона'} placeholder="ABCD-EFGH" autoComplete="off" maxLength={9} value={phoneCode} disabled={accountBusy} onChange={event => setPhoneCode(event.target.value.toUpperCase())} /><button className="secondary-button" disabled={accountBusy || phoneCode.replace(/[- ]/g, '').length !== 8}>{accountBusy ? english ? 'Confirm in browser…' : 'Подтверди в браузере…' : english ? 'Connect phone' : 'Подключить телефон'}</button></form>{phoneMessage && <p role="status">{phoneMessage}</p>}</div>}
-    {adminEnabled && <div className="settings-card"><h3>{english ? 'User management' : 'Управление пользователями'}</h3>
-      <p>{english ? 'Statistics update automatically every 10 seconds while this section is open.' : 'Статистика обновляется автоматически каждые 10 секунд, пока открыт этот раздел.'}</p>
-      <p>{english ? 'Audio API requests today (UTC). Cache hits and CDN downloads are excluded; failed API attempts are included. This is not the remaining SoundCloud quota.' : 'Запросы к аудио API за сегодня (UTC). Кеш и загрузки с CDN не учитываются, неудачные обращения к API учитываются. Это не остаток лимита SoundCloud.'}</p>
-      <p>{english ? 'Online: the app contacted the server within the last two minutes.' : 'Онлайн: приложение связывалось с сервером в последние две минуты.'}</p>
-      {accessSettings && <label className="setting-row"><span>{english ? 'Approve new users manually' : 'Одобрять новых пользователей вручную'}<small>{english ? 'Existing approved users keep access. Blocked users cannot sign in in either mode.' : 'Уже допущенные пользователи сохранят доступ. Заблокированные не смогут войти в любом режиме.'}</small></span><input type="checkbox" checked={accessSettings.approval_required} disabled={accountBusy} onChange={event => void setApprovalMode(event.target.checked)} /></label>}
-      <button className="secondary-button" disabled={accountBusy} onClick={() => { void refreshApprovals(); void refreshAccessSettings(); void refreshMedia() }}>{english ? 'Refresh' : 'Обновить'}</button>
-      {usersPending && <p>{english ? 'Loading users…' : 'Загрузка пользователей…'}</p>}
-      {usersError && <p className="error-text">{english ? 'Could not refresh users. Try Refresh.' : 'Не удалось обновить список. Нажми «Обновить».'}</p>}
-      <div className="approval-users">{approvalUsers?.length === 0 ? <p>{english ? 'No users yet.' : 'Пользователей пока нет.'}</p> : approvalUsers?.map(user => <div className="admin-user" key={user.id}>
-        <div className="admin-user-identity"><strong>{user.username}{user.id === ownerId ? english ? ' · administrator' : ' · администратор' : ''}</strong><small>{user.status === 'approved' ? english ? 'Access allowed' : 'Доступ разрешён' : user.status === 'denied' ? english ? 'Blocked' : 'Заблокирован' : english ? 'Awaiting approval' : 'Ожидает одобрения'}</small><small>{user.last_seen > 0 ? `${english ? 'Last active' : 'Последняя активность'}: ${new Date(user.last_seen * 1000).toLocaleString(english ? 'en-GB' : 'ru-RU')}` : english ? 'No activity yet' : 'Активности пока нет'}</small></div>
-        <span className={`admin-user-presence ${user.online ? 'online' : ''}`}>{user.online == null ? '—' : user.online ? english ? 'Online' : 'Онлайн' : english ? 'Offline' : 'Офлайн'}</span>
-        <div className="admin-user-usage"><strong>{user.stream_requests_today == null ? '—' : user.stream_requests_today.toLocaleString(english ? 'en-GB' : 'ru-RU')}</strong><small>{english ? 'API today' : 'API за сегодня'}</small><small>{user.usage_day ? `${user.usage_day} UTC` : english ? 'Update the server' : 'Обнови сервер'}</small></div>
-        {user.id !== ownerId && <div className="approval-actions"><button className="secondary-button" disabled={accountBusy || user.status !== 'approved'} aria-pressed={user.editor === true} onClick={() => { setAccountBusy(true); setError(''); void api.community('editor', { userId: user.id, editor: !user.editor }).then(() => refreshApprovals()).catch(() => setError(english ? 'Could not change the editor role.' : 'Не удалось изменить роль редактора.')).finally(() => setAccountBusy(false)) }}>{user.editor ? english ? 'Remove editor' : 'Убрать редактора' : english ? 'Make editor' : 'Назначить редактором'}</button><button className="secondary-button" disabled={accountBusy || user.status === 'approved'} onClick={() => void setApproval(user.id, 'approved')}>{english ? 'Allow access' : 'Разрешить доступ'}</button><button className="secondary-button" disabled={accountBusy || user.status === 'denied'} onClick={() => void setApproval(user.id, 'denied')}>{english ? 'Block' : 'Заблокировать'}</button></div>}
-      </div>)}</div>
-      {mediaStats && <div className="server-media-stats"><h3>{english ? 'Server audio cache' : 'Серверный кеш музыки'}</h3><p>{english ? 'Cache' : 'Кеш'}: {(mediaStats.cache_bytes / 1024 ** 3).toFixed(2)} / {(mediaStats.cache_limit_bytes / 1024 ** 3).toFixed(0)} GiB · {english ? 'Active downloads' : 'Загружается'}: {mediaStats.active_downloads}</p><p>{english ? 'Audio delivered this month' : 'Отдано аудио за месяц'} ({mediaStats.traffic_month}): {(mediaStats.month_served_bytes / 1024 ** 3).toFixed(2)} GiB</p></div>}
-      <ServerOperations english={!!english} serverUrl={FASTCLOUD_SERVER_URL} accountId={ownerId} />
-    </div>}
-    {section === 'general' && <><UpdateSettingsCard english={english} /><BackupSettings english={!!english} />{data && <TasteSettings settings={data} update={update} />}</>}
-    {data && <SettingsSections section={section} settings={data} update={update} showDeveloperSettings={isAdmin} />}
-    {section === 'sound' && data && <Equalizer settings={data} update={update} />}
-    {error && <p className="error-text">{error}</p>}</div></div></div>
+  const currentSection = sections.find(item => item.id === section) || sections[0]
+  return <div className="page-content settings-page">
+    <div className="settings-shell">
+      <aside className="settings-rail">
+        <label className="settings-search">
+          <Search size={15} />
+          <input value={settingsSearch} onChange={event => setSettingsSearch(event.target.value)} placeholder={english ? 'Search settings…' : 'Поиск по настройкам…'} aria-label={english ? 'Search settings' : 'Поиск по настройкам'} />
+          {settingsSearch && <button type="button" aria-label={english ? 'Clear search' : 'Очистить поиск'} onClick={() => setSettingsSearch('')}><X size={14} /></button>}
+        </label>
+        <nav className="settings-nav" aria-label={english ? 'Settings sections' : 'Разделы настроек'}>
+          {sections.map(item => (
+            <button key={item.id} className={section === item.id ? 'active' : ''} onClick={() => { setSection(item.id); setSettingsSearch('') }}>
+              <span className="settings-nav-icon">{item.icon}</span>
+              <span>{english ? item.en : item.label}</span>
+            </button>
+          ))}
+        </nav>
+      </aside>
+      <main className="settings-content">
+        {settingsSearch.trim() ? (
+          <div className="settings-search-results">
+            {matchingSettings.length ? matchingSettings.map(item => (
+              <button key={item.id + item.label} onClick={() => openSetting(item)}>
+                <Search size={15} />
+                <span>{english ? item.en : item.label}<small>{english ? sections.find(entry => entry.id === item.id)?.en : sections.find(entry => entry.id === item.id)?.label}</small></span>
+                <ArrowRight size={15} />
+              </button>
+            )) : <p>{english ? 'No matching settings' : 'Ничего не найдено'}</p>}
+          </div>
+        ) : <>
+          <header className="settings-cat-head">
+            <span className="settings-cat-icon">{currentSection.icon}</span>
+            <div>
+              <h1>{english ? currentSection.en : currentSection.label}</h1>
+              <p>{english ? currentSection.descEn : currentSection.desc}</p>
+            </div>
+          </header>
+          <div className="settings-body">
+            {section === 'account' && data && <LeaderboardPrivacy settings={data} />}
+            {section === 'account' && <div className="settings-card"><h3>{english ? 'SoundCloud account' : 'Аккаунт SoundCloud'}</h3><p>{connection?.status === 'signed_in' ? english ? 'You are signed in to SoundCloud.' : 'Вы вошли в SoundCloud.' : english ? 'Interface preview.' : 'Предпросмотр интерфейса.'}</p>
+              {account?.status === 'ready' && <div className="account-details">{account.data.avatar_url ? <RemoteImage src={account.data.avatar_url} pixels={160} alt="" /> : <span className="account-avatar"><Music2 size={22} /></span>}<div><strong>{account.data.username}</strong><span>SoundCloud ID {account.data.id}{account.data.followers_count != null ? ` · ${account.data.followers_count} ${english ? 'followers' : 'подписчиков'}` : ''}</span></div></div>}
+              {connection?.status === 'signed_in' && <div className="inline-form"><button className="secondary-button" disabled={accountBusy} onClick={() => void accountAction(api.signOut)}>{english ? 'Sign out' : 'Выйти из аккаунта'}</button></div>}
+            </div>}
+            {section === 'account' && connection?.status === 'signed_in' && <details className="settings-more"><summary>{english ? 'Connect your phone' : 'Подключить телефон'}</summary><div className="settings-card"><p>{english ? 'Open Veirune on your phone, choose Connect with PC and enter its code here. Confirm the same account in the browser.' : 'Открой Veirune на телефоне, выбери «Подключить с ПК» и введи здесь его код. Подтверди тот же аккаунт в браузере.'}</p><form className="inline-form" onSubmit={event => { event.preventDefault(); setAccountBusy(true); setError(''); setPhoneMessage(''); void api.pairMobile(phoneCode).then(result => { setPhoneCode(''); setPhoneMessage(english ? `Phone connected: ${result.username}` : `Телефон подключён: ${result.username}`) }).catch(cause => setError(String(cause))).finally(() => setAccountBusy(false)) }}><input aria-label={english ? 'Phone code' : 'Код с телефона'} placeholder="ABCD-EFGH" autoComplete="off" maxLength={9} value={phoneCode} disabled={accountBusy} onChange={event => setPhoneCode(event.target.value.toUpperCase())} /><button className="secondary-button" disabled={accountBusy || phoneCode.replace(/[- ]/g, '').length !== 8}>{accountBusy ? english ? 'Confirm in browser…' : 'Подтверди в браузере…' : english ? 'Connect phone' : 'Подключить телефон'}</button></form>{phoneMessage && <p role="status">{phoneMessage}</p>}</div></details>}
+            {adminEnabled && <div className="settings-card"><h3>{english ? 'User management' : 'Управление пользователями'}</h3>
+              <p>{english ? 'Audio API requests today (UTC). Cache hits and CDN downloads are excluded; failed API attempts are included. This is not the remaining SoundCloud quota.' : 'Запросы к аудио API за сегодня (UTC). Кеш и загрузки с CDN не учитываются, неудачные обращения к API учитываются. Это не остаток лимита SoundCloud.'}</p>
+              <p>{english ? 'Online: the app contacted the server within the last two minutes.' : 'Онлайн: приложение связывалось с сервером в последние две минуты.'}</p>
+              {accessSettings && <label className="setting-row"><span>{english ? 'Approve new users manually' : 'Одобрять новых пользователей вручную'}<small>{english ? 'Existing approved users keep access. Blocked users cannot sign in in either mode.' : 'Уже допущенные пользователи сохранят доступ. Заблокированные не смогут войти в любом режиме.'}</small></span><input type="checkbox" checked={accessSettings.approval_required} disabled={accountBusy} onChange={event => void setApprovalMode(event.target.checked)} /></label>}
+              <div className="inline-form"><button className="secondary-button" disabled={accountBusy} onClick={() => { void refreshApprovals(); void refreshAccessSettings(); void refreshMedia() }}>{english ? 'Refresh' : 'Обновить'}</button></div>
+              {usersPending && <p>{english ? 'Loading users…' : 'Загрузка пользователей…'}</p>}
+              {usersError && <p className="error-text">{english ? 'Could not refresh users. Try Refresh.' : 'Не удалось обновить список. Нажми «Обновить».'}</p>}
+              <div className="approval-users">{approvalUsers?.length === 0 ? <p>{english ? 'No users yet.' : 'Пользователей пока нет.'}</p> : approvalUsers?.map(user => <div className="admin-user" key={user.id}>
+                <div className="admin-user-identity"><strong>{user.username}{user.id === ownerId ? english ? ' · administrator' : ' · администратор' : ''}</strong><small>{user.status === 'approved' ? english ? 'Access allowed' : 'Доступ разрешён' : user.status === 'denied' ? english ? 'Blocked' : 'Заблокирован' : english ? 'Awaiting approval' : 'Ожидает одобрения'}</small><small>{user.last_seen > 0 ? `${english ? 'Last active' : 'Последняя активность'}: ${new Date(user.last_seen * 1000).toLocaleString(english ? 'en-GB' : 'ru-RU')}` : english ? 'No activity yet' : 'Активности пока нет'}</small></div>
+                <span className={`admin-user-presence ${user.online ? 'online' : ''}`}>{user.online == null ? '—' : user.online ? english ? 'Online' : 'Онлайн' : english ? 'Offline' : 'Офлайн'}</span>
+                <div className="admin-user-usage"><strong>{user.stream_requests_today == null ? '—' : user.stream_requests_today.toLocaleString(english ? 'en-GB' : 'ru-RU')}</strong><small>{english ? 'API today' : 'API за сегодня'}</small><small>{user.usage_day ? `${user.usage_day} UTC` : english ? 'Update the server' : 'Обнови сервер'}</small></div>
+                {user.id !== ownerId && <div className="approval-actions"><button className="secondary-button" disabled={accountBusy || user.status === 'approved'} onClick={() => void setApproval(user.id, 'approved')}>{english ? 'Allow access' : 'Разрешить доступ'}</button><button className="secondary-button" disabled={accountBusy || user.status === 'denied'} onClick={() => void setApproval(user.id, 'denied')}>{english ? 'Block' : 'Заблокировать'}</button></div>}
+              </div>)}</div>
+              {mediaStats && <div className="server-media-stats"><h3>{english ? 'Server audio cache' : 'Серверный кеш музыки'}</h3><p>{english ? 'Cache' : 'Кеш'}: {(mediaStats.cache_bytes / 1024 ** 3).toFixed(2)} / {(mediaStats.cache_limit_bytes / 1024 ** 3).toFixed(0)} GiB · {english ? 'Active downloads' : 'Загружается'}: {mediaStats.active_downloads}</p><p>{english ? 'Audio delivered this month' : 'Отдано аудио за месяц'} ({mediaStats.traffic_month}): {(mediaStats.month_served_bytes / 1024 ** 3).toFixed(2)} GiB</p></div>}
+              <ServerOperations english={!!english} serverUrl={FASTCLOUD_SERVER_URL} accountId={ownerId} />
+            </div>}
+            {section === 'general' && <details className="settings-more">
+              <summary>{english ? 'Updates, backup and taste' : 'Обновления, резервная копия и вкус'}</summary>
+              <UpdateSettingsCard english={english} />
+              <BackupSettings english={!!english} />
+              {data && <TasteSettings settings={data} update={update} />}
+            </details>}
+            {data && <SettingsSections section={section} settings={data} update={update} showDeveloperSettings={isAdmin} />}
+            {section === 'sound' && data && <details className="settings-more settings-more-single">
+              <summary>{english ? 'Equalizer' : 'Эквалайзер'}</summary>
+              <Equalizer settings={data} update={update} />
+            </details>}
+            {error && <p className="error-text">{error}</p>}
+          </div>
+        </>}
+      </main>
+    </div>
+  </div>
 }
 
 export function DetailActions({ page, id, name }: { page: 'playlist' | 'artist'; id: number; name: string }) {
@@ -964,20 +960,25 @@ export function DetailActions({ page, id, name }: { page: 'playlist' | 'artist';
   return <div className="detail-actions">{page === 'artist' && <button className="secondary-button" disabled={followBusy} onClick={() => void follow()}>{followed ? <Check size={16} /> : <Plus size={16} />}{followed ? t('Вы подписаны', 'Following') : t('Подписаться', 'Follow')}</button>}{page === 'playlist' && <button className="secondary-button" onClick={() => void pin()}><Pin size={16} fill={isPinned ? 'currentColor' : 'none'} />{isPinned ? t('Открепить', 'Unpin') : t('Быстрый доступ', 'Pin to quick access')}</button>}{isOwn && <><button className="secondary-button" onClick={() => { setDraft(name); setEditing(!editing) }}>{t('Переименовать', 'Rename')}</button><button className="secondary-button danger-button" onClick={() => void remove()}>{t('Удалить плейлист', 'Delete playlist')}</button></>}{editing && <form className="playlist-create" onSubmit={event => { event.preventDefault(); if (draft.trim()) void rename() }}><input aria-label={t('Новое название плейлиста', 'New playlist name')} value={draft} onChange={event => setDraft(event.target.value)} /><button className="secondary-button" type="submit" disabled={!draft.trim()}>{t('Сохранить', 'Save')}</button></form>}{error && <p className="error-text">{error}</p>}</div>
 }
 
-function PlayerBar({ wallpaperUrl }: { wallpaperUrl: string | null }) {
-  const { data: state, refetch } = useQuery({ queryKey: ['player'], queryFn: api.player, refetchInterval: 500, retry: false })
+function PlayerBar({ wallpaperUrl, soundOpen, setSoundOpen, hideBar }: { wallpaperUrl: string | null; soundOpen: boolean; setSoundOpen: (open: boolean) => void; hideBar: boolean }) {
+  const { data: state, refetch } = useQuery({ queryKey: ['player'], queryFn: api.player, refetchInterval: query => query.state.data?.isPlaying && !query.state.data?.loading ? 150 : 500, retry: false })
   const queueOpen = useApp(s => s.queueOpen)
   const setQueueOpen = useApp(s => s.setQueueOpen)
   const { data: settings } = useQuery({ queryKey: ['settings'], queryFn: api.settings })
   const english = settings?.language === 'English'
   const t = (ru: string, en: string) => english ? en : ru
   const queryClient = useQueryClient()
-  const [volumeValue, setVolumeValue] = useState<number | null>(null)
   const [likeBusy, setLikeBusy] = useState(false)
   const [optimisticLike, setOptimisticLike] = useState<{ id: number; liked: boolean } | null>(null)
   const [playerError, setPlayerError] = useState('')
   const [nowPlayingOpen, setNowPlayingOpen] = useState(false)
-  const [soundOpen, setSoundOpen] = useState(false)
+  const [nowPlayingLyrics, setNowPlayingLyrics] = useState(false)
+  const openNowPlaying = (lyrics = false) => { setNowPlayingLyrics(lyrics); setNowPlayingOpen(true) }
+  useEffect(() => {
+    const open = (event: Event) => openNowPlaying(!!(event as CustomEvent<{ lyrics?: boolean }>).detail?.lyrics)
+    window.addEventListener('veirune:open-player', open)
+    return () => window.removeEventListener('veirune:open-player', open)
+  }, [])
   const lastAudibleVolume = useRef(.8)
   useEffect(() => { if (state?.volume && state.volume > 0) lastAudibleVolume.current = state.volume }, [state?.volume])
   useEffect(() => {
@@ -985,8 +986,9 @@ function PlayerBar({ wallpaperUrl }: { wallpaperUrl: string | null }) {
     setNowPlayingOpen(false)
     setSoundOpen(false)
     setQueueOpen(false)
-  }, [settings?.winamp_window, setQueueOpen])
+  }, [settings?.winamp_window, setQueueOpen, setSoundOpen])
   const track = state?.current == null ? null : state.queue[state.current]
+  const isSuperliked = useSuperlikes(s => !!track && s.items.some(entry => entry.track.id === track.id))
   const { data: likedTracks } = useQuery({ queryKey: ['tracks', 'likes', undefined, undefined], queryFn: () => api.tracks('likes'), enabled: !!track, staleTime: 60_000 })
   const trackLiked = !!track && (optimisticLike?.id === track.id ? optimisticLike.liked : likedTracks?.status === 'ready'
     ? likedTracks.data.some(item => item.id === track.id)
@@ -1048,36 +1050,56 @@ function PlayerBar({ wallpaperUrl }: { wallpaperUrl: string | null }) {
   const action = async (name: string, value?: number, index?: number, target?: number) => { await api.transport(name, value, index, target); await refetch() }
   const { position, ...seekHandlers } = useSeekSlider(`${track?.id ?? 0}:${state?.current ?? -1}`, state?.positionMs ?? 0, ms => { void action('seek', ms) })
   const length = Math.max(1, state?.durationMs || track?.full_duration_ms || track?.duration || 1)
-  const volumePercent = Math.round(volumeValue ?? (state?.volume ?? 0) * 100)
+  const volumePercent = Math.round((state?.volume ?? 0) * 100)
   const abLabel = state?.abEndMs != null ? 'A–B' : state?.abStartMs != null ? 'B' : 'A'
   const abHint = state?.abEndMs != null
     ? t(`Повтор ${duration(state.abStartMs || 0)}–${duration(state.abEndMs)}; нажать для сброса`, `Loop ${duration(state.abStartMs || 0)}–${duration(state.abEndMs)}; click to clear`)
     : state?.abStartMs != null ? t('Установить точку B', 'Set point B') : t('Установить точку A', 'Set point A')
   const toggleMute = async () => {
-    const current = volumeValue != null ? volumeValue / 100 : state?.volume ?? 0
-    if (current > 0) lastAudibleVolume.current = current
-    setVolumeValue(current > 0 ? 0 : Math.round(lastAudibleVolume.current * 100))
-    await action('volume', current > 0 ? 0 : lastAudibleVolume.current)
-    setVolumeValue(null)
+    const current = state?.volume ?? 0
+    if (current > 0) {
+      lastAudibleVolume.current = current
+      await action('volume', 0)
+    } else {
+      await action('volume', lastAudibleVolume.current || 0.8)
+    }
   }
   const toggleMini = async () => { await api.setSetting('winamp_window', !settings?.winamp_window); await queryClient.invalidateQueries({ queryKey: ['settings'] }) }
   const updateSound = async (key: string, value: unknown) => { await api.setSetting(key, value); await queryClient.invalidateQueries({ queryKey: ['settings'] }) }
-  return <><div className="player-bar">
-    <div className="player-track">{track ? <><button className="player-cover-open" aria-label={t('Открыть плеер', 'Open player')} onClick={() => setNowPlayingOpen(true)}><Artwork item={track} /></button><div><button className="player-track-title" onClick={() => useApp.getState().openTrack(track.id, track.title)}>{track.title}</button>{state?.error || playerError ? <PlaybackError error={state?.error || playerError || ''} english={!!english} retry={state?.error ? () => void action('retry') : undefined} /> : <ArtistCredits track={displayTrack || track} className="player-artist-button" title={artistHint} english={english} />}</div><div className="player-feedback"><button className={`icon-button ${trackLiked ? 'on' : ''}`} disabled={likeBusy} aria-pressed={trackLiked} aria-label={trackLiked ? t('Убрать лайк у трека', 'Unlike track') : t('Лайкнуть трек', 'Like track')} title={trackLiked ? t('Убрать лайк SoundCloud', 'Remove SoundCloud like') : t('Лайкнуть в SoundCloud', 'Like on SoundCloud')} onClick={() => void toggleLike()}><Heart size={17} fill={trackLiked ? 'currentColor' : 'none'} /></button><button disabled={feedbackBusy} className={`icon-button ${waveDisliked ? 'on' : ''}`} aria-label={waveDisliked ? t('Вернуть в рекомендации', 'Allow in recommendations') : t('Не рекомендовать этот трек', 'Do not recommend this track')} title={waveDisliked ? t('Вернуть в рекомендации', 'Allow in recommendations') : t('Не рекомендовать этот трек', 'Do not recommend this track')} onClick={() => void setWaveDisliked()}><ThumbsDown size={17} fill={waveDisliked ? 'currentColor' : 'none'} /></button><ShareButton item={track} english={!!english} /><EditorialButton id={track.id} english={!!english} /></div></> : <><div className="player-placeholder"><Music2 size={20} /></div><div><strong>{english ? 'Nothing playing' : 'Ничего не играет'}</strong><small>{english ? 'Choose a track to start' : 'Выбери трек, чтобы начать'}</small></div></>}</div>
+  const toggleSuperlike = async () => {
+    if (!track) return
+    const added = useSuperlikes.getState().toggleSuperlike(track)
+    if (added && !trackLiked) {
+      try {
+        await api.setLiked(track.id, true)
+        await Promise.all([queryClient.invalidateQueries({ queryKey: ['settings'] }), queryClient.invalidateQueries({ queryKey: ['tracks', 'likes'] })])
+      } catch { /* Local superlike persists. */ }
+    }
+  }
+  return <>{!hideBar && <div className="player-bar">
+    <div className="player-track" onContextMenu={track ? event => openTrackContextMenu(displayTrack || track, event) : undefined}>{track ? <><button className="player-cover-open" aria-label={t('Открыть плеер', 'Open player')} onClick={() => openNowPlaying(false)}><Artwork item={track} /></button><div><button className="player-track-title" onClick={() => useApp.getState().openTrack(track.id, track.title)}>{track.title}</button>{state?.error || playerError ? <PlaybackError error={state?.error || playerError || ''} english={!!english} retry={state?.error ? () => void action('retry') : undefined} /> : <ArtistCredits track={displayTrack || track} className="player-artist-button" title={artistHint} english={english} />}</div><div className="player-feedback"><button className={`icon-button ${trackLiked ? 'on' : ''}`} disabled={likeBusy} aria-pressed={trackLiked} aria-label={trackLiked ? t('Убрать лайк у трека', 'Unlike track') : t('Лайкнуть трек', 'Like track')} title={trackLiked ? t('Убрать лайк SoundCloud', 'Remove SoundCloud like') : t('Лайкнуть в SoundCloud', 'Like on SoundCloud')} onClick={() => void toggleLike()}><Heart size={17} fill={trackLiked ? 'currentColor' : 'none'} /></button><button className={`icon-button ${isSuperliked ? 'on' : ''}`} aria-pressed={isSuperliked} aria-label={t('Суперлайк', 'Superlike')} title={t('Суперлайк', 'Superlike')} onClick={() => void toggleSuperlike()}><Sparkles size={16} /></button><TrackActionMenu track={displayTrack || track} english={english} size={17} /></div></> : <><div className="player-placeholder"><Music2 size={20} /></div><div><strong>{english ? 'Nothing playing' : 'Ничего не играет'}</strong><small>{english ? 'Choose a track to start' : 'Выбери трек, чтобы начать'}</small></div></>}</div>
     <div className="player-center"><div className="transport-controls">
       <button className={`icon-button ${state?.shuffle ? 'on' : ''}`} aria-label={english ? 'Shuffle' : 'Перемешать'} title={english ? 'Shuffle' : 'Перемешать'} onClick={() => void action('shuffle')}><Shuffle size={18} /></button>
       <button className="icon-button" aria-label={english ? 'Previous track' : 'Предыдущий трек'} title={english ? 'Previous track' : 'Предыдущий трек'} onClick={() => void action('previous')}><SkipBack size={20} fill="currentColor" /></button>
       <button className="play-button" aria-label={state?.isPlaying ? english ? 'Pause' : 'Пауза' : english ? 'Play' : 'Воспроизвести'} onClick={() => void action('toggle')}>{state?.loading ? <LoaderCircle className="spin" size={20} /> : state?.isPlaying ? <Pause size={19} fill="currentColor" /> : <Play size={19} fill="currentColor" />}</button>
       <button className="icon-button" aria-label={english ? 'Next track' : 'Следующий трек'} title={english ? 'Next track' : 'Следующий трек'} onClick={() => void action('next')}><SkipForward size={20} fill="currentColor" /></button>
       <button className={`icon-button ${state?.repeat !== 'Off' ? 'on' : ''}`} aria-label={`${english ? 'Repeat' : 'Повтор'}: ${state?.repeat || 'Off'}`} title={`${english ? 'Repeat' : 'Повтор'}: ${state?.repeat || 'Off'}`} onClick={() => void action('repeat')}><Repeat2 size={18} />{state?.repeat === 'One' && <span className="repeat-one">1</span>}</button>
-    </div><div className="timeline"><span>{duration(position)}</span><input type="range" className="timeline-seek" min={0} max={length} step={1000} value={Math.min(position, length)} style={{ '--seek-progress': `${Math.min(100, position / length * 100)}%` } as React.CSSProperties} {...seekHandlers} aria-label={t('Позиция трека', 'Track position')} /><span>{duration(length)}</span></div></div>
-     <div className="player-extra"><SleepTimerButton state={state} english={!!english} />{state?.previewFallback && <span className="stream-quality" title={t('SoundCloud разрешил воспроизвести только короткий фрагмент', 'SoundCloud made only a short preview available')}>{t('Фрагмент', 'Preview')}</span>}{(state?.bitrateKbps || 0) > 0 && <span className="stream-quality" title={state?.sampleRate ? `${(state.sampleRate / 1000).toFixed(1)} kHz` : undefined}>{state!.bitrateKbps} kbps</span>}<button className={`icon-button ab-loop-button ${state?.abStartMs != null ? 'on' : ''}`} disabled={!track} aria-label={abHint} title={abHint} onClick={() => void action('ab_loop')}>{abLabel}</button><button className="icon-button volume-button" aria-label={volumePercent === 0 ? english ? 'Unmute' : 'Включить звук' : english ? 'Mute' : 'Выключить звук'} title={volumePercent === 0 ? english ? 'Unmute' : 'Включить звук' : english ? 'Mute' : 'Выключить звук'} onClick={() => void toggleMute()}>{volumePercent === 0 ? <VolumeX size={18} /> : volumePercent < 50 ? <Volume1 size={18} /> : <Volume2 size={18} />}</button><Slider.Root className="slider volume-slider" value={[volumePercent]} max={100} step={1} onValueChange={v => { setVolumeValue(v[0]); void api.transport('volume', v[0] / 100) }} onValueCommit={v => { void action('volume', v[0] / 100).finally(() => setVolumeValue(null)) }} aria-label={english ? 'Volume' : 'Громкость'}><Slider.Track className="slider-track"><Slider.Range className="slider-range" /></Slider.Track><Slider.Thumb className="slider-thumb" /></Slider.Root><output className="volume-percent" aria-live="off">{volumePercent}%</output><button className="icon-button sound-controls-trigger" aria-label={t('Настройки звука', 'Sound controls')} title={t('Настройки звука', 'Sound controls')} onClick={() => setSoundOpen(true)}><Settings2 size={18} /></button><button className="icon-button" disabled={!track} aria-label={t('Открыть трек на весь экран', 'Open full screen player')} title={t('На весь экран', 'Full screen')} onClick={() => setNowPlayingOpen(true)}><Maximize2 size={19} /></button><button className={`icon-button queue-trigger ${queueOpen ? 'on' : ''}`} aria-label={english ? 'Open queue' : 'Открыть очередь'} onClick={() => setQueueOpen(true)}><ListMusic size={20} /></button><button className="icon-button" aria-label={settings?.winamp_window ? english ? 'Restore window' : 'Развернуть окно' : english ? 'Mini player' : 'Мини-плеер'} title={settings?.winamp_window ? english ? 'Restore window' : 'Развернуть окно' : english ? 'Mini player' : 'Мини-плеер'} onClick={() => void toggleMini()}>{settings?.winamp_window ? <Maximize2 size={18} /> : <Minimize2 size={18} />}</button></div>
-   </div><Dialog.Root open={soundOpen} onOpenChange={setSoundOpen}><Dialog.Portal><Dialog.Overlay className="dialog-overlay sound-controls-overlay" /><Dialog.Content className="sound-controls-panel"><div className="sound-controls-heading"><Dialog.Title>{t('Звук', 'Sound')}</Dialog.Title><Dialog.Close className="icon-button" aria-label={t('Закрыть', 'Close')}><X size={20} /></Dialog.Close></div><div className="sound-speed"><label htmlFor="sound-speed-slider">{t('Скорость', 'Speed')} <output>{(state?.playbackSpeed || 1).toFixed(2)}×</output></label><input id="sound-speed-slider" type="range" min="0.5" max="2" step="0.05" value={state?.playbackSpeed || 1} onChange={event => void action('speed', Number(event.target.value))} /><div className="sound-speed-presets">{[0.75, 1, 1.25, 1.5, 2].map(speed => <button key={speed} className={(state?.playbackSpeed || 1) === speed ? 'active' : ''} onClick={() => void action('speed', speed)}>{speed}×</button>)}</div><small>{t('При изменении скорости меняется и высота звука.', 'Changing speed also changes pitch.')}</small></div>{settings && <Equalizer settings={settings} update={updateSound} />}</Dialog.Content></Dialog.Portal></Dialog.Root><Dialog.Root open={queueOpen} onOpenChange={setQueueOpen}><Dialog.Portal><Dialog.Overlay className="dialog-overlay" /><Dialog.Content className="queue-panel"><QueuePanel state={state} english={!!english} action={action} /></Dialog.Content></Dialog.Portal></Dialog.Root>{nowPlayingOpen && state && track && <NowPlaying state={state} track={track} displayTrack={displayTrack || track} settings={settings} wallpaperUrl={wallpaperUrl} liked={trackLiked} disliked={!!waveDisliked} onLike={() => void toggleLike()} onDislike={() => void setWaveDisliked()} onQueue={() => { setNowPlayingOpen(false); setQueueOpen(true) }} onSound={() => setSoundOpen(true)} onAction={action} onTrack={() => { setNowPlayingOpen(false); useApp.getState().openTrack(track.id, track.title) }} onClose={() => setNowPlayingOpen(false)} />}</>
+    </div><div className="timeline"><span>{duration(position)}</span>{track && !settings?.winamp_window ? <WaveformBar track={track} positionMs={position} durationMs={length} barCount={72} label={t('Позиция трека', 'Track position')} onSeek={ms => void action('seek', ms)} /> : <input type="range" className="timeline-seek" min={0} max={length} step={1000} value={Math.min(position, length)} style={{ '--seek-progress': `${Math.min(100, position / length * 100)}%` } as React.CSSProperties} {...seekHandlers} aria-label={t('Позиция трека', 'Track position')} />}<span>{duration(length)}</span></div></div>
+     <div className="player-extra"><SleepTimerButton state={state} english={!!english} />{state?.previewFallback && <span className="stream-quality" title={t('SoundCloud разрешил воспроизвести только короткий фрагмент', 'SoundCloud made only a short preview available')}>{t('Фрагмент', 'Preview')}</span>}{(state?.bitrateKbps || 0) > 0 && <span className="stream-quality" title={state?.sampleRate ? `${(state.sampleRate / 1000).toFixed(1)} kHz` : undefined}>{state!.bitrateKbps} kbps</span>}<button className={`icon-button ab-loop-button ${state?.abStartMs != null ? 'on' : ''}`} disabled={!track} aria-label={abHint} title={abHint} onClick={() => void action('ab_loop')}>{abLabel}</button><VolumeControl percent={volumePercent} english={!!english} onPreview={percent => { void api.transport('volume', percent / 100) }} onCommit={percent => { void action('volume', percent / 100) }} onToggleMute={() => void toggleMute()} /><button className="icon-button sound-controls-trigger" aria-label={t('Настройки звука', 'Sound controls')} title={t('Настройки звука', 'Sound controls')} onClick={() => setSoundOpen(true)}><Settings2 size={18} /></button><button className="icon-button" disabled={!track} aria-label={t('Открыть трек на весь экран', 'Open full screen player')} title={t('На весь экран', 'Full screen')} onClick={() => openNowPlaying(false)}><Maximize2 size={19} /></button><button className={`icon-button queue-trigger ${queueOpen ? 'on' : ''}`} aria-label={english ? 'Open queue' : 'Открыть очередь'} title={english ? 'Queue' : 'Очередь'} onClick={() => setQueueOpen(!queueOpen)}><ListMusic size={20} /></button><button className="icon-button" aria-label={settings?.winamp_window ? english ? 'Restore window' : 'Развернуть окно' : english ? 'Mini player' : 'Мини-плеер'} title={settings?.winamp_window ? english ? 'Restore window' : 'Развернуть окно' : english ? 'Mini player' : 'Мини-плеер'} onClick={() => void toggleMini()}>{settings?.winamp_window ? <Maximize2 size={18} /> : <Minimize2 size={18} />}</button></div>
+   </div>}<Dialog.Root open={soundOpen} onOpenChange={setSoundOpen}><Dialog.Portal><Dialog.Overlay className="dialog-overlay sound-controls-overlay" /><Dialog.Content className="sound-controls-panel"><div className="sound-controls-heading"><Dialog.Title>{t('Звук', 'Sound')}</Dialog.Title><Dialog.Close className="icon-button" aria-label={t('Закрыть', 'Close')}><X size={20} /></Dialog.Close></div><div className="sound-speed"><label htmlFor="sound-speed-slider">{t('Скорость', 'Speed')} <output>{(state?.playbackSpeed || 1).toFixed(2)}×</output></label><input id="sound-speed-slider" type="range" min="0.5" max="2" step="0.05" value={state?.playbackSpeed || 1} onChange={event => void action('speed', Number(event.target.value))} /><div className="sound-speed-presets">{[0.75, 1, 1.25, 1.5, 2].map(speed => <button key={speed} className={(state?.playbackSpeed || 1) === speed ? 'active' : ''} onClick={() => void action('speed', speed)}>{speed}×</button>)}</div><small>{t('При изменении скорости меняется и высота звука.', 'Changing speed also changes pitch.')}</small></div>{settings && <Equalizer settings={settings} update={updateSound} />}</Dialog.Content></Dialog.Portal></Dialog.Root>{queueOpen && <><div className="v-queue-backdrop" onClick={() => setQueueOpen(false)} /><QueuePanel state={state} english={!!english} action={action} onClose={() => setQueueOpen(false)} /></>}{nowPlayingOpen && state && track && <NowPlaying state={state} track={track} displayTrack={displayTrack || track} settings={settings} wallpaperUrl={wallpaperUrl} liked={trackLiked} disliked={!!waveDisliked} onLike={() => void toggleLike()} onDislike={() => void setWaveDisliked()} onQueue={() => { setNowPlayingOpen(false); setQueueOpen(true) }} onSound={() => setSoundOpen(true)} onAction={action} onTrack={() => { setNowPlayingOpen(false); useApp.getState().openTrack(track.id, track.title) }} onClose={() => setNowPlayingOpen(false)} focusLyrics={nowPlayingLyrics} />}</>
 }
 
 export default function App() {
-  useWebPlayback()
   const queryClient = useQueryClient()
+  useEffect(() => {
+    const suppressNativeMenu = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null
+      if (target?.closest('input, textarea, [contenteditable="true"]')) return
+      event.preventDefault()
+    }
+    window.addEventListener('contextmenu', suppressNativeMenu)
+    return () => window.removeEventListener('contextmenu', suppressNativeMenu)
+  }, [])
   const page = useApp(s => s.page)
   const search = useApp(s => s.search)
   const playlistId = useApp(s => s.playlistId)
@@ -1095,18 +1117,37 @@ export default function App() {
   const wallpaperRestore = useRef<HTMLButtonElement>(null)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => localStorage.getItem('fastcloud:sidebar-collapsed') === 'true')
   const [sidebarHidden, setSidebarHidden] = useState(() => localStorage.getItem('fastcloud:sidebar-hidden') === 'true')
-  const [libraryOpen, setLibraryOpen] = useState(() => localStorage.getItem('fastcloud:library-open') !== 'false')
+  const [moreOpen, setMoreOpen] = useState(() => localStorage.getItem('fastcloud:sidebar-more-open') === 'true')
+  const [soundOpen, setSoundOpen] = useState(false)
   const [lyricsOpen, setLyricsOpen] = useState(() => localStorage.getItem('fastcloud:lyrics-open') === 'true')
   const libraryTab = useApp(s => s.libraryTab)
-  useEffect(() => {
-    if (page !== 'library') return
-    setLibraryOpen(true)
-    localStorage.setItem('fastcloud:library-open', 'true')
-  }, [page])
+  const appIcon = useAppIcon()
+  const queueOpen = useApp(s => s.queueOpen)
+  const superlikes = useSuperlikes(s => s.items)
+  const seenReleaseIds = useSuperlikes(s => s.seenReleaseIds)
+  const sidebarSeenReleaseIds = useSuperlikes(s => s.sidebarSeenReleaseIds)
 
   const previousVolume = useRef(.8)
   const { data: connection, error: connectionError } = useQuery({ queryKey: ['connection'], queryFn: api.connection, refetchInterval: result => !result.state.data || ['connecting', 'registering', 'pairing'].includes(result.state.data.status) ? 250 : 2500 })
   const { data: profile } = useQuery({ queryKey: ['my-profile'], queryFn: api.myProfile, enabled: connection?.status === 'signed_in' || api.preview, refetchInterval: result => dataRefreshInterval(result.state.data) })
+  const { data: followingTracks } = useTracks('following', undefined, undefined, connection?.status === 'signed_in' || api.preview)
+  const { data: following } = useQuery({ queryKey: ['following'], queryFn: api.following, enabled: connection?.status === 'signed_in' || api.preview, staleTime: 60_000 })
+  const followedIds = useMemo(
+    () => following?.status === 'ready' && following.data.length ? new Set(following.data.map(user => user.id)) : null,
+    [following],
+  )
+  const freshTracks = useMemo(
+    () => freshReleasesForDisplay(followingTracks?.status === 'ready' ? followingTracks.data : [], followedIds, api.preview),
+    [followingTracks, followedIds],
+  )
+  const unnotifiedReleases = freshTracks.filter(item => !seenReleaseIds.includes(item.id) && !sidebarSeenReleaseIds.includes(item.id)).length
+  useEffect(() => {
+    if (page !== 'library' || !freshTracks.length) return
+    useSuperlikes.getState().markSidebarReleasesSeen(freshTracks.map(track => track.id))
+  }, [page, libraryTab, freshTracks])
+  useEffect(() => {
+    useSuperlikes.getState().setOwner(profile?.status === 'ready' ? profile.data.id : 0)
+  }, [profile])
   useQuery({
     queryKey: ['server-session', profile?.status === 'ready' ? profile.data.id : null], queryFn: api.serverSession,
     enabled: connection?.status === 'signed_in' && profile?.status === 'ready' && !!FASTCLOUD_SERVER_URL && !api.preview,
@@ -1201,8 +1242,9 @@ export default function App() {
     applyThemeCustomization(settings)
     root.dataset.reducedMotion = String(settings.reduced_motion)
     root.dataset.quality = settings.memory_profile.toLowerCase()
-    root.style.setProperty('--accent', `rgb(${settings.accent_rgb.join(',')})`)
-    const luminance = settings.accent_rgb
+    const accent = effectiveAccentColor(settings.accent_rgb, root.dataset.theme === 'light')
+    root.style.setProperty('--accent', `rgb(${accent.join(',')})`)
+    const luminance = accent
       .map(value => {
         const channel = value / 255
         return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
@@ -1374,23 +1416,136 @@ export default function App() {
 
   if (!api.preview && connection?.status !== 'signed_in') return <LoginGate connection={connection} connectionError={connectionError ? String(connectionError) : undefined} english={english} />
 
-  return <MemoryProfile.Provider value={settings?.memory_profile || 'Balanced'}><div className={`app-shell ${wallpaperOnly ? 'wallpaper-only' : ''} ${sidebarCollapsed ? 'sidebar-collapsed' : ''} ${sidebarHidden ? 'sidebar-hidden' : ''} ${lyricsOpen && !settings?.winamp_window ? 'lyrics-open' : ''} ${wallpaperUrl ? 'has-wallpaper' : ''} ${animatedWallpaper ? 'animated-wallpaper' : ''} ${settings?.winamp_window ? 'mini-player' : ''}`} style={wallpaperUrl && settings ? { '--wallpaper-dim': settings.background_dim, '--wallpaper-opacity': settings.background_opacity, '--wallpaper-blur': `${settings.background_blur}px`, '--wallpaper-overlay': settings.background_overlay, '--wallpaper-panel-opacity': Math.min(.97, .18 + settings.background_overlay * .98) } as React.CSSProperties : undefined}>{wallpaperUrl && <Wallpaper url={wallpaperUrl} blur={settings?.memory_profile === 'Eco' ? 0 : settings?.background_blur} />}<button ref={wallpaperRestore} className="wallpaper-restore" hidden={!wallpaperOnly} aria-label={english ? 'Show interface' : 'Вернуть интерфейс'} onClick={() => setWallpaperOnly(false)} /><aside className="sidebar"><div className="sidebar-toolbar"><button className="icon-button" aria-label={english ? 'Hide sidebar' : 'Скрыть сайдбар'} title={english ? 'Hide sidebar' : 'Скрыть сайдбар'} onClick={() => { setSidebarHidden(true); localStorage.setItem('fastcloud:sidebar-hidden', 'true') }}><PanelLeftClose size={19} /></button></div>
-    <div className="sidebar-navigation-scroll"><nav aria-label={english ? 'Navigation' : 'Навигация'}>{sidebar.map(item => <button key={item.page} title={settings?.language === 'English' ? item.english : item.label} className={`nav-item ${page === item.page ? 'active' : ''}`} onClick={() => setPage(item.page)}><item.icon size={19} strokeWidth={1.9} /><span>{settings?.language === 'English' ? item.english : item.label}</span>{page === item.page && <span className="nav-marker" />}</button>)}</nav>
-    <div className="library-navigation"><button className={`nav-item library-navigation-toggle ${page === 'library' ? 'active' : ''}`} title={english ? 'Your Library' : 'Твоя библиотека'} aria-expanded={libraryOpen} onClick={() => {
-      if (sidebarCollapsed || window.matchMedia('(max-width: 850px)').matches) { openLibraryTab('tracks'); return }
-      setLibraryOpen(value => { localStorage.setItem('fastcloud:library-open', String(!value)); return !value })
-    }}><Library size={19} strokeWidth={1.9} /><span>{english ? 'Your Library' : 'Твоя библиотека'}</span>{libraryOpen ? <ChevronDown className="library-chevron" size={16} /> : <ChevronRight className="library-chevron" size={16} />}</button>{libraryOpen && <nav className="library-subnav" aria-label={english ? 'Library sections' : 'Разделы библиотеки'}>{([['tracks', 'Песни', 'Songs'], ['dislikes', 'Дизлайки', 'Dislikes'], ['albums', 'Альбомы', 'Albums'], ['artists', 'Исполнители', 'Artists'], ['playlists', 'Плейлисты', 'Playlists'], ['liked_playlists', 'Любимые плейлисты', 'Liked playlists'], ['stations', 'Станции', 'Stations']] as const).map(([tab, label, en]) => <button key={tab} className={`library-subitem ${page === 'library' && libraryTab === tab ? 'active' : ''}`} aria-current={page === 'library' && libraryTab === tab ? 'page' : undefined} title={english ? en : label} onClick={() => openLibraryTab(tab)}>{english ? en : label}</button>)}</nav>}</div>
-    <nav className="sidebar-secondary" aria-label={english ? 'More sections' : 'Другие разделы'}>{([{ page: 'history' as Page, label: 'История', en: 'History', icon: Clock3 }, { page: 'statistics' as Page, label: 'Статистика', en: 'Statistics', icon: ChartColumn }, { page: 'leaderboard' as Page, label: 'Лидерборд', en: 'Leaderboard', icon: Trophy }, { page: 'collections' as Page, label: 'Папки и подборки', en: 'Folders & collections', icon: Folder }, { page: 'offline' as Page, label: 'Офлайн', en: 'Offline', icon: Download }]).map(item => <button key={item.page} className={`nav-item ${page === item.page ? 'active' : ''}`} title={english ? item.en : item.label} onClick={() => setPage(item.page)}><item.icon size={19} strokeWidth={1.9} /><span>{english ? item.en : item.label}</span>{page === item.page && <span className="nav-marker" />}</button>)}</nav>
-    {settings && <QuickAccessList items={settings.quick_access} english={english}
-      artwork={target => <Artwork item={{ id: target.id, title: target.title, artwork_url: target.artwork_url }} />}
-      open={target => target.kind === 'track' ? useApp.getState().openTrack(target.id, target.title) : useApp.getState().openPlaylist(target.id, target.title)}
-      unpin={async item => { try { await api.toggleQuickAccess(item); await queryClient.invalidateQueries({ queryKey: ['settings'] }) } catch (error) { setLinkError(String(error)) } }}
-      reorder={reorderShortcut} sort={saveShortcuts} />}
-    </div>
-    <ChatSidebarButton english={!!english} /><div className="sidebar-bottom"><div className="sidebar-rule" /><UpdateSidebarButton english={english} openSettings={() => setPage('settings')} /><button className="nav-item sidebar-compact-toggle" title={sidebarCollapsed ? english ? 'Expand sidebar' : 'Развернуть сайдбар' : english ? 'Compact sidebar' : 'Сайдбар только с иконками'} aria-label={sidebarCollapsed ? english ? 'Expand sidebar' : 'Развернуть сайдбар' : english ? 'Compact sidebar' : 'Сайдбар только с иконками'} onClick={() => setSidebarCollapsed(value => { localStorage.setItem('fastcloud:sidebar-collapsed', String(!value)); return !value })}>{sidebarCollapsed ? <Maximize2 size={17} /> : <Minimize2 size={17} />}<span>{sidebarCollapsed ? english ? 'Expand sidebar' : 'Развернуть сайдбар' : english ? 'Icons only' : 'Только иконки'}</span></button><button className="nav-item" title={english ? 'Choose language' : 'Выбрать язык'} onClick={() => void api.setSetting('language', english ? 'Russian' : 'English').then(() => queryClient.invalidateQueries({ queryKey: ['settings'] }))}><Languages size={19} /><span>{english ? 'English · Русский' : 'Русский · English'}</span></button><button className={`nav-item ${page === 'settings' ? 'active' : ''}`} title={english ? 'Settings' : 'Настройки'} onClick={() => setPage('settings')}><Settings2 size={19} /><span>{english ? 'Settings' : 'Настройки'}</span></button><button className="account-card" onClick={() => profile?.status === 'ready' ? useApp.getState().openArtist(profile.data.id, profile.data.username) : setPage('settings')} aria-label={profile?.status === 'ready' ? `${english ? 'Open profile' : 'Открыть профиль'} ${profile.data.username}` : english ? 'Open account settings' : 'Открыть настройки аккаунта'}><span className="account-avatar">{profile?.status === 'ready' && profile.data.avatar_url ? <RemoteImage src={profile.data.avatar_url} pixels={100} alt="" /> : <Music2 size={19} />}</span><span><strong>{profile?.status === 'ready' ? profile.data.username : connection?.status === 'signed_in' ? 'SoundCloud' : connection?.status === 'public' ? english ? 'Public catalog' : 'Публичный каталог' : connection?.status === 'demo' ? english ? 'Demo mode' : 'Демо-режим' : english ? 'Connecting to SoundCloud…' : 'Подключаем SoundCloud…'}</strong><small>{api.preview ? english ? 'Interface preview' : 'Предпросмотр интерфейса' : connection?.status === 'signed_in' ? english ? 'My profile' : 'Мой профиль' : connection?.status === 'connecting' ? english ? 'Restoring sign-in' : 'Восстанавливаем вход' : english ? 'Connect account' : 'Подключить аккаунт'}</small></span><ChevronRight size={16} /></button></div></aside>
-     <main className="main"><header className="topbar">{sidebarHidden && <button className="icon-button sidebar-visibility-toggle" aria-label={sidebarHidden ? english ? 'Show sidebar' : 'Показать сайдбар' : english ? 'Hide sidebar' : 'Скрыть сайдбар'} title={sidebarHidden ? english ? 'Show sidebar' : 'Показать сайдбар' : english ? 'Hide sidebar' : 'Скрыть сайдбар'} aria-expanded={!sidebarHidden} onClick={() => setSidebarHidden(value => { localStorage.setItem('fastcloud:sidebar-hidden', String(!value)); return !value })}>{sidebarHidden ? <PanelLeftOpen size={19} /> : <PanelLeftClose size={19} />}</button>}<div className="history-buttons"><button className="icon-button" aria-label={english ? 'Back' : 'Назад'} disabled={historyIndex <= 0} onClick={goBack}><ArrowLeft size={19} /></button><button className="icon-button" aria-label={english ? 'Forward' : 'Вперёд'} disabled={historyIndex >= history.length - 1} onClick={goForward}><ArrowRight size={19} /></button></div><label className="search-box"><Search size={19} /><input ref={searchRef} value={search} onChange={e => setSearch(e.target.value)} onKeyDown={event => { if (event.key === 'Enter' && (/^(https?:\/\/|soundcloud:|fastcloud:|(?:on\.)?soundcloud\.com\/|\d+$)/i.test(search.trim()))) { event.preventDefault(); void openLink(search.trim()) } }} placeholder={english ? 'Search or paste a SoundCloud link…' : 'Поиск или ссылка SoundCloud…'} aria-label={english ? 'Search' : 'Поиск'} />{search && <button aria-label={english ? 'Clear search' : 'Очистить поиск'} onClick={() => setSearch('')}><X size={16} /></button>}</label><button ref={wallpaperButton} className="icon-button wallpaper-toggle" aria-label={english ? 'Wallpaper only' : 'Только фон'} title={english ? 'Wallpaper only · click or Esc to return' : 'Только фон · клик или Esc, чтобы вернуться'} onClick={() => setWallpaperOnly(true)}><Image size={19} /></button><span className="topbar-pill"><span /> {connection?.status === 'demo' ? english ? 'Offline demo' : 'Офлайн-демо' : connection?.status === 'signed_in' ? english ? 'Connected' : 'На связи' : 'Veirune'}</span></header><UpdateNotice english={english} />{linkError && <div className="link-error error-text" role="alert">{linkError}</div>}
+  const hidePlayerBar = !settings?.winamp_window && (page === 'home' || page === 'moments')
+  const isLightTheme = settings?.theme === 'Light' || (settings?.theme === 'System' && window.matchMedia('(prefers-color-scheme: light)').matches)
+  const toggleTheme = () => {
+    const next = isLightTheme ? 'Dark' : 'Light'
+    void api.setSetting('theme', next).then(() => queryClient.invalidateQueries({ queryKey: ['settings'] }))
+  }
+
+  const showLyricsPanel = lyricsOpen && !settings?.winamp_window && !hidePlayerBar
+
+  return <MemoryProfile.Provider value={settings?.memory_profile || 'Balanced'}><div className={`app-shell v-shell ${hidePlayerBar ? 'no-bottom-bar' : ''} ${queueOpen ? 'queue-open' : ''} ${wallpaperOnly ? 'wallpaper-only' : ''} ${sidebarCollapsed ? 'sidebar-collapsed' : ''} ${sidebarHidden ? 'sidebar-hidden' : ''} ${showLyricsPanel ? 'lyrics-open' : ''} ${wallpaperUrl ? 'has-wallpaper' : ''} ${animatedWallpaper ? 'animated-wallpaper' : ''} ${settings?.winamp_window ? 'mini-player' : ''}`} style={wallpaperUrl && settings ? { '--wallpaper-dim': settings.background_dim, '--wallpaper-opacity': settings.background_opacity, '--wallpaper-blur': `${settings.background_blur}px`, '--wallpaper-overlay': settings.background_overlay, '--wallpaper-panel-opacity': Math.min(.97, .18 + settings.background_overlay * .98) } as React.CSSProperties : undefined}>{wallpaperUrl && <Wallpaper url={wallpaperUrl} blur={settings?.memory_profile === 'Eco' ? 0 : settings?.background_blur} />}<button ref={wallpaperRestore} className="wallpaper-restore" hidden={!wallpaperOnly} aria-label={english ? 'Show interface' : 'Вернуть интерфейс'} onClick={() => setWallpaperOnly(false)} />
+    <header className="topbar v-topbar">
+      <div className="v-topbar-left">
+        {sidebarHidden && <button className="icon-button sidebar-visibility-toggle" aria-label={english ? 'Show sidebar' : 'Показать сайдбар'} title={english ? 'Show sidebar' : 'Показать сайдбар'} aria-expanded={!sidebarHidden} onClick={() => setSidebarHidden(value => { localStorage.setItem('fastcloud:sidebar-hidden', String(!value)); return !value })}><PanelLeftOpen size={18} /></button>}
+        <button type="button" className="v-brand-btn" onClick={() => setPage('home')}>
+          <img src={appIcon} alt="Veirune" draggable={false} />
+          <span>Veirune</span>
+        </button>
+        <div className="history-buttons">
+          <button className="icon-button" aria-label={english ? 'Back' : 'Назад'} disabled={historyIndex <= 0} onClick={goBack}><ArrowLeft size={17} /></button>
+          <button className="icon-button" aria-label={english ? 'Forward' : 'Вперёд'} disabled={historyIndex >= history.length - 1} onClick={goForward}><ArrowRight size={17} /></button>
+          <button className={`icon-button ${page === 'home' ? 'on' : ''}`} aria-label={english ? 'Home' : 'Главная'} title={english ? 'Home' : 'Главная'} onClick={() => setPage('home')}><Home size={16} /></button>
+          <button className="icon-button" aria-label={english ? 'Refresh' : 'Обновить'} title={english ? 'Refresh' : 'Обновить'} onClick={() => void queryClient.invalidateQueries()}><RefreshCw size={15} /></button>
+        </div>
+      </div>
+
+      <label className="search-box v-search-box">
+        <Search size={17} />
+        <input ref={searchRef} value={search} onChange={e => setSearch(e.target.value)} onKeyDown={event => { if (event.key === 'Enter' && (/^(https?:\/\/|soundcloud:|fastcloud:|(?:on\.)?soundcloud\.com\/|\d+$)/i.test(search.trim()))) { event.preventDefault(); void openLink(search.trim()) } }} placeholder={english ? 'What do you want to listen to?' : 'Что хочешь послушать?'} aria-label={english ? 'Search' : 'Поиск'} />
+        {search ? <button type="button" aria-label={english ? 'Clear search' : 'Очистить поиск'} onClick={() => setSearch('')}><X size={15} /></button> : <kbd className="v-search-kbd">Ctrl K</kbd>}
+      </label>
+
+      <div className="v-topbar-right">
+        <button type="button" className="icon-button" aria-label={isLightTheme ? (english ? 'Dark mode' : 'Тёмная тема') : (english ? 'Light mode' : 'Светлая тема')} title={isLightTheme ? (english ? 'Dark mode' : 'Тёмная тема') : (english ? 'Light mode' : 'Светлая тема')} onClick={toggleTheme}>{isLightTheme ? <Moon size={16} /> : <Sun size={16} />}</button>
+        <button ref={wallpaperButton} className="icon-button wallpaper-toggle" aria-label={english ? 'Wallpaper only' : 'Только фон'} title={english ? 'Wallpaper only · click or Esc to return' : 'Только фон · клик или Esc, чтобы вернуться'} onClick={() => setWallpaperOnly(true)}><Image size={16} /></button>
+      </div>
+    </header>
+
+    <aside className="sidebar v-sidebar">
+      <div className="sidebar-navigation-scroll">
+        <nav className="v-nav-primary" aria-label={english ? 'Navigation' : 'Навигация'}>
+          <button type="button" title={english ? 'Home' : 'Главная'} className={`nav-item ${page === 'home' ? 'active' : ''}`} onClick={() => setPage('home')}>
+            <Home size={18} strokeWidth={1.9} /><span>{english ? 'Home' : 'Главная'}</span>{page === 'home' && <span className="nav-marker" />}
+          </button>
+          <button type="button" title={english ? 'Moments' : 'Моменты'} className={`nav-item ${page === 'moments' ? 'active' : ''}`} onClick={() => setPage('moments')}>
+            <Flame size={18} strokeWidth={1.9} /><span>{english ? 'Moments' : 'Моменты'}</span>{page === 'moments' && <span className="nav-marker" />}
+          </button>
+          <button type="button" title={english ? 'Library' : 'Библиотека'} className={`nav-item ${page === 'library' && libraryTab === 'overview' ? 'active' : ''}`} onClick={() => openLibraryTab('overview')}>
+            <Library size={18} strokeWidth={1.9} /><span>{english ? 'Library' : 'Библиотека'}</span>
+            {unnotifiedReleases > 0 && <small className="v-nav-badge">{unnotifiedReleases > 99 ? '99+' : unnotifiedReleases}</small>}
+            {page === 'library' && libraryTab === 'overview' && <span className="nav-marker" />}
+          </button>
+          <ChatSidebarButton english={!!english} />
+        </nav>
+
+        <div className="v-quick-section">
+          <div className="v-sidebar-label"><span>{english ? 'QUICK ACCESS' : 'БЫСТРЫЙ ДОСТУП'}</span></div>
+          <nav className="v-quick-nav" aria-label={english ? 'Quick access' : 'Быстрый доступ'}>
+            <button type="button" title={english ? 'History' : 'История'} className={`nav-item ${page === 'history' || (page === 'library' && libraryTab === 'history') ? 'active' : ''}`} onClick={() => setPage('history')}>
+              <Clock3 size={17} strokeWidth={1.9} /><span>{english ? 'History' : 'История'}</span>
+            </button>
+            <button type="button" title={english ? 'Liked tracks' : 'Любимые треки'} className={`nav-item ${page === 'likes' || (page === 'library' && libraryTab === 'tracks') ? 'active' : ''}`} onClick={() => openLibraryTab('tracks')}>
+              <Heart size={17} strokeWidth={1.9} /><span>{english ? 'Liked tracks' : 'Любимые треки'}</span>
+            </button>
+            {superlikes.length > 0 && (
+              <button type="button" title={english ? 'Superlikes' : 'Суперлайки'} className={`nav-item ${page === 'library' && libraryTab === 'superlikes' ? 'active' : ''}`} onClick={() => openLibraryTab('superlikes')}>
+                <Sparkles size={17} strokeWidth={1.9} /><span>{english ? 'Superlikes' : 'Суперлайки'}</span>
+                <small className="v-nav-count">{superlikes.length}</small>
+              </button>
+            )}
+          </nav>
+
+          {settings && <QuickAccessList items={settings.quick_access} english={english}
+            artwork={target => <Artwork item={{ id: target.id, title: target.title, artwork_url: target.artwork_url }} />}
+            open={target => target.kind === 'track' ? useApp.getState().openTrack(target.id, target.title) : useApp.getState().openPlaylist(target.id, target.title)}
+            unpin={async item => { try { await api.toggleQuickAccess(item); await queryClient.invalidateQueries({ queryKey: ['settings'] }) } catch (error) { setLinkError(String(error)) } }}
+            reorder={reorderShortcut} sort={saveShortcuts} />}
+
+          <div className={`v-sidebar-more ${moreOpen ? 'is-open' : ''}`}>
+            <button type="button" className="nav-item v-more-toggle" aria-expanded={moreOpen} title={english ? 'More' : 'Ещё'} onClick={() => setMoreOpen(v => { localStorage.setItem('fastcloud:sidebar-more-open', String(!v)); return !v })}>
+              <Ellipsis size={17} strokeWidth={1.9} />
+              <span>{english ? 'More' : 'Ещё'}</span>
+              <ChevronDown size={14} className={`v-more-chevron ${moreOpen ? 'is-open' : ''}`} />
+            </button>
+            {moreOpen && (
+              <div className="v-more-list">
+                <button type="button" className={`nav-item ${page === 'search' ? 'active' : ''}`} onClick={() => setPage('search')}><Search size={16} /><span>{english ? 'Search' : 'Поиск'}</span></button>
+                <button type="button" className={`nav-item ${page === 'catalog' ? 'active' : ''}`} onClick={() => setPage('catalog')}><Disc3 size={16} /><span>{english ? 'Catalog' : 'Каталог'}</span></button>
+                <button type="button" className={`nav-item ${page === 'feed' ? 'active' : ''}`} onClick={() => setPage('feed')}><Compass size={16} /><span>{english ? 'Feed' : 'Лента'}</span></button>
+                <button type="button" className={`nav-item ${page === 'offline' ? 'active' : ''}`} onClick={() => setPage('offline')}><Download size={16} /><span>{english ? 'Offline' : 'Офлайн'}</span></button>
+                <button type="button" className={`nav-item ${page === 'library' && libraryTab === 'playlists' ? 'active' : ''}`} onClick={() => openLibraryTab('playlists')}><ListMusic size={16} /><span>{english ? 'Playlists' : 'Плейлисты'}</span></button>
+                <button type="button" className={`nav-item ${page === 'library' && libraryTab === 'albums' ? 'active' : ''}`} onClick={() => openLibraryTab('albums')}><Bookmark size={16} /><span>{english ? 'Albums' : 'Альбомы'}</span></button>
+                <button type="button" className={`nav-item ${page === 'library' && libraryTab === 'artists' ? 'active' : ''}`} onClick={() => openLibraryTab('artists')}><Users size={16} /><span>{english ? 'Following' : 'Подписки'}</span></button>
+                <button type="button" className={`nav-item ${page === 'statistics' ? 'active' : ''}`} onClick={() => setPage('statistics')}><ChartColumn size={16} /><span>{english ? 'Listening stats' : 'Статистика прослушиваний'}</span></button>
+                <button type="button" className={`nav-item ${page === 'leaderboard' ? 'active' : ''}`} onClick={() => setPage('leaderboard')}><Trophy size={16} /><span>{english ? 'Leaderboard' : 'Лидерборд'}</span></button>
+                <button type="button" className={`nav-item ${page === 'collections' ? 'active' : ''}`} onClick={() => setPage('collections')}><Folder size={16} /><span>{english ? 'Folders' : 'Папки и подборки'}</span></button>
+                <button type="button" className={`nav-item ${page === 'library' && libraryTab === 'dislikes' ? 'active' : ''}`} onClick={() => openLibraryTab('dislikes')}><ThumbsDown size={16} /><span>{english ? 'Do not recommend' : 'Не рекомендовать'}</span></button>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div className="sidebar-bottom">
+        <div className="sidebar-rule" />
+        <UpdateSidebarButton english={english} openSettings={() => setPage('settings')} />
+        <button className="nav-item sidebar-compact-toggle" title={sidebarCollapsed ? english ? 'Expand' : 'Развернуть' : english ? 'Collapse' : 'Свернуть'} aria-label={sidebarCollapsed ? english ? 'Expand sidebar' : 'Развернуть сайдбар' : english ? 'Collapse sidebar' : 'Свернуть сайдбар'} onClick={() => setSidebarCollapsed(value => { localStorage.setItem('fastcloud:sidebar-collapsed', String(!value)); return !value })}>
+          {sidebarCollapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}
+          <span>{sidebarCollapsed ? english ? 'Expand' : 'Развернуть' : english ? 'Collapse' : 'Свернуть'}</span>
+        </button>
+        <button className="nav-item" title={english ? 'Choose language' : 'Выбрать язык'} onClick={() => void api.setSetting('language', english ? 'Russian' : 'English').then(() => queryClient.invalidateQueries({ queryKey: ['settings'] }))}>
+          <Languages size={17} /><span>{english ? 'English' : 'Русский'}</span>
+        </button>
+        <button className={`nav-item ${page === 'settings' ? 'active' : ''}`} title={english ? 'Settings' : 'Настройки'} onClick={() => setPage('settings')}>
+          <Settings2 size={17} /><span>{english ? 'Settings' : 'Настройки'}</span>
+        </button>
+        <button className="account-card" onClick={() => profile?.status === 'ready' ? useApp.getState().openArtist(profile.data.id, profile.data.username) : setPage('settings')} aria-label={profile?.status === 'ready' ? `${english ? 'Open profile' : 'Открыть профиль'} ${profile.data.username}` : english ? 'Open account settings' : 'Открыть настройки аккаунта'}>
+          <span className="account-avatar">{profile?.status === 'ready' && profile.data.avatar_url ? <RemoteImage src={profile.data.avatar_url} pixels={100} alt="" /> : <Music2 size={17} />}</span>
+          <span>
+            <strong>{profile?.status === 'ready' ? profile.data.username : connection?.status === 'signed_in' ? 'SoundCloud' : connection?.status === 'public' ? english ? 'Public catalog' : 'Публичный каталог' : connection?.status === 'demo' ? english ? 'Demo mode' : 'Демо-режим' : english ? 'Connecting…' : 'Подключаем…'}</strong>
+            <small>{api.preview ? english ? 'Preview' : 'Предпросмотр' : connection?.status === 'signed_in' ? english ? 'Profile' : 'Профиль' : english ? 'Sign in' : 'Войти'}</small>
+          </span>
+          <ChevronRight size={15} />
+        </button>
+      </div>
+    </aside>
+
+     <main className="main"><UpdateNotice english={english} />{linkError && <div className="link-error error-text" role="alert">{linkError}</div>}
       <div className="scroll-area" key={page === 'artist' ? 'artist:' + artistId : page === 'playlist' ? 'playlist:' + playlistId : page === 'track' ? 'track:' + trackId : page}>
-         {page === 'home' && <HomePage />}
+         {page === 'home' && <HomePage english={!!english} onOpenSound={() => setSoundOpen(true)} lyricsOpen={lyricsOpen} onToggleLyrics={() => setLyricsOpen(value => { localStorage.setItem('fastcloud:lyrics-open', String(!value)); return !value })} onOpenNowPlaying={() => window.dispatchEvent(new CustomEvent('veirune:open-player', { detail: { lyrics: true } }))} />}
+         {page === 'moments' && <MomentsPage english={!!english} />}
           {page === 'feed' && <FeedPage />}
           {page === 'discover' && <DiscoverPage />}
           {page === 'catalog' && <CatalogPage />}
@@ -1409,5 +1564,5 @@ export default function App() {
         {page === 'settings' && <SettingsPage />}
          {view && <div className="page-content"><div className="page-intro"><span className="page-kicker">VEIRUNE / {(english ? englishTitle[page] : title[page]).toUpperCase()}</span><h1>{page === 'playlist' ? playlistTitle : page === 'artist' ? artistName : english ? englishTitle[page] : title[page]}</h1><p>{page === 'likes' ? english ? 'Tracks you want to return to.' : 'Треки, к которым хочется возвращаться.' : english ? 'Recently played tracks.' : 'Последнее, что ты слушал.'}</p>{page === 'artist' && artistId && <DetailActions page="artist" id={artistId} name={artistName} />}{page === 'playlist' && playlistId && <DetailActions page="playlist" id={playlistId} name={playlistTitle} />}</div>{page === 'likes' && <div className="collection-actions"><button className="secondary-button" disabled={pageTracks?.status !== 'ready' || !pageTracks.data.length} onClick={() => void playLikesShuffled()}><Shuffle size={16} /> {english ? 'Shuffle all' : 'Перемешать всё'}</button></div>}<Status value={pageTracks}>{items => <TrackRows tracks={items} compact={settings?.compact_rows} />}</Status></div>}
       </div>
-    </main>{!settings?.winamp_window && <button className={`icon-button lyrics-toggle ${lyricsOpen ? 'on' : ''}`} aria-expanded={lyricsOpen} aria-controls="lyrics-panel" aria-label={lyricsOpen ? english ? 'Hide lyrics panel' : 'Скрыть текст справа' : english ? 'Show lyrics panel' : 'Показать текст справа'} title={lyricsOpen ? english ? 'Hide lyrics panel' : 'Скрыть текст справа' : english ? 'Show lyrics panel' : 'Показать текст справа'} onClick={() => setLyricsOpen(value => { localStorage.setItem('fastcloud:lyrics-open', String(!value)); return !value })}>{lyricsOpen ? <PanelRightClose size={18} /> : <PanelRightOpen size={18} />}</button>}{lyricsOpen && !settings?.winamp_window && <LyricsSidePanel settings={settings} />}<ShareNotice /><FastcloudShareDialog /><PlayerBar wallpaperUrl={wallpaperUrl} /><Dialog.Root open={shortcutsOpen} onOpenChange={setShortcutsOpen}><Dialog.Portal><Dialog.Overlay className="dialog-overlay" /><Dialog.Content className="shortcuts-panel"><Dialog.Title>{english ? 'Keyboard shortcuts' : 'Горячие клавиши'}</Dialog.Title><Dialog.Description>{english ? 'Control playback and the interface' : 'Управление воспроизведением и интерфейсом'}</Dialog.Description><dl>{(english ? [['Space', 'Play / pause'], ['Ctrl + ← / →', 'Previous / next track'], ['← / →', 'Seek by 5 seconds'], ['M', 'Mute / unmute'], ['Ctrl + F / K', 'Search'], ['Ctrl + M', 'Mini player'], ['Esc', 'Clear selection'], ['F1', 'Open this help']] : [['Пробел', 'Воспроизведение / пауза'], ['Ctrl + ← / →', 'Предыдущий / следующий трек'], ['← / →', 'Перемотка на 5 секунд'], ['M', 'Выключить / включить звук'], ['Ctrl + F / K', 'Поиск'], ['Ctrl + M', 'Мини-плеер'], ['Esc', 'Снять выбор'], ['F1', 'Открыть эту справку']]).map(([key, label]) => <div key={key}><dt>{key}</dt><dd>{label}</dd></div>)}</dl><Dialog.Close className="secondary-button">{english ? 'Close' : 'Закрыть'}</Dialog.Close></Dialog.Content></Dialog.Portal></Dialog.Root></div></MemoryProfile.Provider>
+    </main>{!settings?.winamp_window && !hidePlayerBar && <button className={`icon-button lyrics-toggle ${lyricsOpen ? 'on' : ''}`} aria-expanded={lyricsOpen} aria-controls="lyrics-panel" aria-label={lyricsOpen ? english ? 'Hide lyrics panel' : 'Скрыть текст справа' : english ? 'Show lyrics panel' : 'Показать текст справа'} title={lyricsOpen ? english ? 'Hide lyrics panel' : 'Скрыть текст справа' : english ? 'Show lyrics panel' : 'Показать текст справа'} onClick={() => setLyricsOpen(value => { localStorage.setItem('fastcloud:lyrics-open', String(!value)); return !value })}>{lyricsOpen ? <PanelRightClose size={18} /> : <PanelRightOpen size={18} />}</button>}{showLyricsPanel && <LyricsSidePanel settings={settings} />}<ShareNotice /><ChatListenSync /><FastcloudShareDialog /><PlayerBar wallpaperUrl={wallpaperUrl} soundOpen={soundOpen} setSoundOpen={setSoundOpen} hideBar={hidePlayerBar} /><TrackContextMenuHost /><Dialog.Root open={shortcutsOpen} onOpenChange={setShortcutsOpen}><Dialog.Portal><Dialog.Overlay className="dialog-overlay" /><Dialog.Content className="shortcuts-panel"><Dialog.Title>{english ? 'Keyboard shortcuts' : 'Горячие клавиши'}</Dialog.Title><Dialog.Description>{english ? 'Control playback and the interface' : 'Управление воспроизведением и интерфейсом'}</Dialog.Description><dl>{(english ? [['Space', 'Play / pause'], ['Ctrl + ← / →', 'Previous / next track'], ['← / →', 'Seek by 5 seconds'], ['M', 'Mute / unmute'], ['Ctrl + F / K', 'Search'], ['Ctrl + M', 'Mini player'], ['Esc', 'Clear selection'], ['F1', 'Open this help']] : [['Пробел', 'Воспроизведение / пауза'], ['Ctrl + ← / →', 'Предыдущий / следующий трек'], ['← / →', 'Перемотка на 5 секунд'], ['M', 'Выключить / включить звук'], ['Ctrl + F / K', 'Поиск'], ['Ctrl + M', 'Мини-плеер'], ['Esc', 'Снять выбор'], ['F1', 'Открыть эту справку']]).map(([key, label]) => <div key={key}><dt>{key}</dt><dd>{label}</dd></div>)}</dl><Dialog.Close className="secondary-button">{english ? 'Close' : 'Закрыть'}</Dialog.Close></Dialog.Content></Dialog.Portal></Dialog.Root></div></MemoryProfile.Provider>
 }

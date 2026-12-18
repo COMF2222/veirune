@@ -7,10 +7,11 @@
 html[data-custom-window] .app-shell > .lyrics-toggle { right: 121px; }
 html[data-custom-window] .app-shell:not(.lyrics-open) .topbar { padding-right: 161px; }
 html[data-custom-window] .lyrics-panel-header { padding-right: 157px; }
-html[data-custom-window] .now-playing-header { padding-right: 124px; }
+html[data-custom-window] .now-playing-header { padding-right: clamp(20px, 3vw, 52px); }
 .window-controls.compact { top: 2px; right: 3px; gap: 0; }
 .window-controls.compact button { width: 24px; height: 22px; }
 html[data-custom-window] .mini-player .player-bar { padding-top: 17px; }
 body:has(.wallpaper-only) .window-controls { opacity: 0; }
 body:has(.wallpaper-only) .window-controls:hover, body:has(.wallpaper-only) .window-controls:focus-within { opacity: 1; }
+body:has(.now-playing) .window-controls { display: none; }
 .topbar, .sidebar-toolbar, .lyrics-panel-header, .now-playing-header { user-select: none; }

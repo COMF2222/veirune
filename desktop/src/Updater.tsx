@@ -6,6 +6,7 @@ import { listen } from '@tauri-apps/api/event'
 import { relaunch } from '@tauri-apps/plugin-process'
 import { check, type Update } from '@tauri-apps/plugin-updater'
 import { useQuery } from '@tanstack/react-query'
+import { RefreshCw, Sparkles } from 'lucide-react'
 import { api } from './api'
 import { displayReleaseVersion, releaseIsNewer, startUpdatePolling } from './updatePolling'
 import { FASTCLOUD_SERVER_URL } from './server'
@@ -206,23 +207,34 @@ function ReleaseNotesButton({ version, english }: { version: string; english: bo
 
 export function UpdateSettingsCard({ english }: { english: boolean }) {
   const { version, available, checking, installing, progress, error, checked, checkNow, install } = useUpdater()
+  const displayVersion = displayReleaseVersion(version)
   return <div className="settings-card update-settings-card">
-    <h3>{english ? 'App updates' : 'Обновления приложения'}</h3>
-    <p>{english ? 'Installed version' : 'Установленная версия'}: {displayReleaseVersion(version) || '…'}</p>
-    {available ? <>
-      <p role="status">{english ? `Version ${displayReleaseVersion(available.version)} is available.` : `Доступна версия ${displayReleaseVersion(available.version)}.`}</p>
+    <div className="settings-update-head">
+      <div>
+        <h3>{english ? 'App updates' : 'Обновления приложения'}</h3>
+        <p className="muted">{english ? 'Veirune desktop app' : 'Приложение Veirune для компьютера'}</p>
+      </div>
+      <span className="settings-version-pill">{displayVersion ? `v${displayVersion}` : '…'}</span>
+    </div>
+    {available ? <div className="settings-update-banner">
+      <span className="settings-update-icon"><Sparkles size={17} /></span>
+      <div>
+        <strong>{english ? `Version ${displayReleaseVersion(available.version)} is available` : `Доступна версия ${displayReleaseVersion(available.version)}`}</strong>
+        <p className="muted">{english ? 'Install the update to get the latest fixes and features.' : 'Установи обновление, чтобы получить свежие исправления и функции.'}</p>
+      </div>
       <div className="update-actions">
-        <button className="secondary-button" disabled={installing} onClick={() => void install()}>
+        <button className="primary-button" disabled={installing} onClick={() => void install()}>
           {installing ? english ? `Installing… ${progress == null ? '' : `${progress}%`}` : `Устанавливаем… ${progress == null ? '' : `${progress}%`}` : english ? 'Update now' : 'Обновить сейчас'}
         </button>
         <ReleaseNotesButton version={available.version} english={english} />
       </div>
-    </> : <>
-      {checked && <p role="status">{english ? 'You have the latest version.' : 'У вас последняя версия.'}</p>}
+    </div> : <div className="settings-update-row">
+      <span className={`settings-update-status ${checked ? 'is-ready' : ''}`}>{checked ? english ? 'You have the latest version' : 'У тебя последняя версия' : english ? 'Check for the latest version' : 'Проверь наличие новой версии'}</span>
       <button className="secondary-button" disabled={checking || installing} onClick={() => void checkNow()}>
+        <RefreshCw size={15} className={checking ? 'spin' : ''} />
         {checking ? english ? 'Checking…' : 'Проверяем…' : english ? 'Check for updates' : 'Проверить обновления'}
       </button>
-    </>}
+    </div>}
     {error && <p className="error-text" role="alert">{english ? 'Update failed' : 'Не удалось обновить'}: {error}</p>}
     <ComponentStatusCard english={english} />
   </div>
@@ -244,11 +256,16 @@ function ComponentStatusCard({ english }: { english: boolean }) {
     try { await invoke('prepare_components') } catch { /* The status response contains the error. */ }
     finally { setRetrying(false); void refetch() }
   }
-  return <div className="component-status" role="status">
-    <p>{preparing
+  const progress = data.totalFiles > 0 ? Math.min(100, Math.round(data.completedFiles / data.totalFiles * 100)) : 0
+  return <div className="component-status settings-update-banner is-muted" role="status">
+    <span className="settings-update-icon"><RefreshCw size={16} className={preparing ? 'spin' : ''} /></span>
+    <div>
+      <p>{preparing
         ? `${english ? 'Preparing recommendation model' : 'Подготовка модели рекомендаций'}: ${data.completedFiles}/${data.totalFiles}`
         : english ? 'Could not prepare the recommendation model. Music playback remains available.' : 'Не удалось подготовить модель рекомендаций. Музыку по-прежнему можно слушать.'}</p>
-    {data.state === 'error' && <button className="secondary-button" disabled={retrying} onClick={() => void retry()}>
-      {english ? 'Retry' : 'Повторить'}</button>}
+      {preparing && <div className="settings-update-progress" aria-hidden="true"><span style={{ width: `${progress}%` }} /></div>}
+      {data.state === 'error' && <button className="secondary-button" disabled={retrying} onClick={() => void retry()}>
+        {english ? 'Retry' : 'Повторить'}</button>}
+    </div>
   </div>
 }

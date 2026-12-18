@@ -1050,6 +1050,61 @@ fn blend_familiar(mut tracks: Vec<Track>, likes: &[Track], profile: &Profile, av
     tracks
 }
 
+/// Instant local wave menu used as an immediate queue/list while slower
+/// network replenishment runs in the background. It never performs I/O.
+pub fn quick_wave(engine: &Engine, liked_tracks: &[Track], variation: u32) -> Vec<Track> {
+    let likes: Vec<_> = liked_tracks.iter().take(MAX_LIKES).cloned().collect();
+    if likes.is_empty() { return Vec::new(); }
+    let mut profile = engine.snapshot();
+    for track in &likes {
+        let signal = profile.signals.entry(track.id).or_default();
+        signal.track = Some(track.clone());
+        signal.plays = signal.plays.max(1);
+    }
+    let mode = profile.mode;
+    let now = chrono::Utc::now().timestamp();
+    let liked_ids: HashSet<_> = likes.iter().map(|track| track.id).collect();
+    let discoveries = engaged_discoveries(&profile, &liked_ids);
+    let starts = engine.starts.lock();
+    let dislikes = DislikeFilter::from_profile(&profile);
+    let recommendations = starts.recommendations.clone();
+    drop(starts);
+    let mood_profile = (mode == crate::config::WaveMode::Mood)
+        .then(|| crate::vibe::profile(profile.mood.query()));
+    let sources: [(&Vec<Track>, f64); 3] = [
+        (&recommendations, if mode == crate::config::WaveMode::Familiar { 0.0 } else { 24.0 }),
+        (&discoveries, 12.0),
+        (&likes, if mode == crate::config::WaveMode::Familiar { 30.0 } else { 0.0 }),
+    ];
+    let mut candidates: Vec<(Track, f64)> = Vec::new();
+    for (source, bonus) in sources {
+        for track in source {
+            if track.is_blocked() || track.is_snippet() || dislikes.rejects(track) { continue; }
+            if mode == crate::config::WaveMode::Discover
+                && (liked_ids.contains(&track.id)
+                    || profile.signals.get(&track.id).is_some_and(|signal| signal.last_played > 0)) {
+                continue;
+            }
+            if mode == crate::config::WaveMode::NoRepeats
+                && recent_recording(track, &profile, now) {
+                continue;
+            }
+            if let Some(mood) = &mood_profile {
+                if crate::vibe::rank(mood, [track.clone()]).is_empty() { continue; }
+            }
+            let identity = track_identity(track);
+            if candidates.iter().any(|(existing, _)| existing.id == track.id
+                || same_recording(&track_identity(existing), &identity)) {
+                continue;
+            }
+            let jitter = ((track.id ^ u64::from(variation).wrapping_mul(0x9E37_79B9)) % 997) as f64 / 997.0 * 6.0;
+            candidates.push((track.clone(), bonus + preference_score(track, &profile) + jitter));
+        }
+    }
+    candidates.sort_by(|left, right| right.1.total_cmp(&left.1));
+    candidates.into_iter().map(|(track, _)| track).take(MAX_WAVE_TRACKS).collect()
+}
+
 pub async fn generate(client: Arc<api::ApiClient>, engine: &Engine, liked_tracks: Vec<Track>, variation: u32, avoid: &HashSet<u64>, avoid_identities: &[TrackIdentity]) -> Result<Vec<Track>, String> {
     let likes: Vec<_> = liked_tracks.into_iter().take(MAX_LIKES).collect();
     if likes.is_empty() { return Err("Like a few tracks to start My Wave".into()); }

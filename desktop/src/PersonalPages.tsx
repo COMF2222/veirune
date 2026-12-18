@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import * as Dialog from '@radix-ui/react-dialog'
-import { ArrowDown, ArrowUp, ChartColumn, Clock3, Folder, Pin, Play, Plus, Timer, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChartColumn, Clock3, Download, Folder, Pin, Play, Plus, RefreshCw, Timer, Upload, X } from 'lucide-react'
 import { api } from './api'
 import { useApp } from './store'
 import { musicGenres } from './GenreCarousel'
 import { artist, libraryCollections, type PlayerState, type PlaylistFolder, type Settings, type SmartPlaylist } from './types'
+import { openTrackContextMenu } from './TrackMenu'
 
 const syncLabel = (status: string | undefined, english: boolean) => status === 'synced' ? english ? 'Synced with your account' : 'Синхронизировано с аккаунтом' : status === 'demo' ? english ? 'Interface demo' : 'Предпросмотр интерфейса' : english ? 'Local copy · sync when connected' : 'Локальная копия · синхронизация при подключении'
 const listeningTime = (ms: number, english: boolean) => {
@@ -92,7 +93,7 @@ export function CollectionsPage({ english }: { english: boolean }) {
       <label className="field-label">{t('Максимум треков', 'Maximum tracks')}<select value={rule.limit} onChange={event => setRule({ ...rule, limit: Number(event.target.value) })}>{[25, 50, 100, 250, 500].map(limit => <option key={limit} value={limit}>{limit}</option>)}</select></label><button className="secondary-button" disabled={busy || !rule.name.trim()}>{smartId ? t('Сохранить правило', 'Save rule') : t('Создать подборку', 'Create collection')}</button></form><p className="muted">{t('Фильтр по дате доступен для новых лайков.', 'Date filters are available for new likes.')}</p>
       <div className="smart-playlist-list">{Object.entries(data?.smartPlaylists || {}).map(([id, saved]) => <div key={id}><button aria-pressed={smartId === id} onClick={() => { setSmartId(id); setRule(saved) }}><strong>{saved.name}</strong><small>{saved.genre || t('Все жанры', 'All genres')} · {saved.limit} {t('треков максимум', 'tracks maximum')}</small></button><button className="icon-button" disabled={busy} aria-label={t('Удалить подборку', 'Delete collection') + ': ' + saved.name} onClick={() => void change(async () => { await api.updatePersonalCollection('smartPlaylists', id, null); if (smartId === id) { setSmartId(''); setRule({ name: '', genre: '', addedDays: 0, unplayedDays: 0, limit: 50 }) } })}><X size={16} /></button></div>)}</div>
       {smartId && <button className="text-button" onClick={() => { setSmartId(''); setRule({ name: '', genre: '', addedDays: 0, unplayedDays: 0, limit: 50 }) }}><Plus size={14} />{t('Ещё одна подборка', 'Another collection')}</button>}
-      {smartId && (smartTracks?.status === 'loading' ? <p>{t('Обновляем подборку…', 'Updating collection…')}</p> : smartTracks?.status === 'ready' ? <><div className="personal-section-heading"><strong>{smartTracks.data.length} {t('треков по правилу', 'matching tracks')}</strong><button className="secondary-button" disabled={!smartTracks.data.length} onClick={() => void change(async () => { await api.play(smartTracks.data, 0); await client.invalidateQueries({ queryKey: ['player'] }) })}><Play size={14} />{t('Слушать всё', 'Play all')}</button></div>{smartTracks.data.slice(0, 50).map(track => <button className="listening-track" key={track.id} onClick={() => void change(async () => { await api.play(smartTracks.data, smartTracks.data.findIndex(item => item.id === track.id)); await client.invalidateQueries({ queryKey: ['player'] }) })}><div><strong>{track.title}</strong><small>{artist(track)}</small></div><Play size={14} /></button>)}</> : smartTracks?.status === 'failed' ? <p role="alert" className="error-text">{smartTracks.data}</p> : <p>{t('Подключи SoundCloud для подборки по лайкам.', 'Connect SoundCloud for collections based on your likes.')}</p>)}
+      {smartId && (smartTracks?.status === 'loading' ? <p>{t('Обновляем подборку…', 'Updating collection…')}</p> : smartTracks?.status === 'ready' ? <><div className="personal-section-heading"><strong>{smartTracks.data.length} {t('треков по правилу', 'matching tracks')}</strong><button className="secondary-button" disabled={!smartTracks.data.length} onClick={() => void change(async () => { await api.play(smartTracks.data, 0); await client.invalidateQueries({ queryKey: ['player'] }) })}><Play size={14} />{t('Слушать всё', 'Play all')}</button></div>{smartTracks.data.slice(0, 50).map(track => <button className="listening-track" key={track.id} onContextMenu={event => openTrackContextMenu(track, event)} onClick={() => void change(async () => { await api.play(smartTracks.data, smartTracks.data.findIndex(item => item.id === track.id)); await client.invalidateQueries({ queryKey: ['player'] }) })}><div><strong>{track.title}</strong><small>{artist(track)}</small></div><Play size={14} /></button>)}</> : smartTracks?.status === 'failed' ? <p role="alert" className="error-text">{smartTracks.data}</p> : <p>{t('Подключи SoundCloud для подборки по лайкам.', 'Connect SoundCloud for collections based on your likes.')}</p>)}
     </section>
   </div>
 }
@@ -112,16 +113,37 @@ export function BackupSettings({ english }: { english: boolean }) {
       setMessage(t('Готово', 'Done'))
     } catch (error) { setMessage(String(error)) } finally { setBusy(false) }
   }
-  return <section className="settings-card"><h3>{t('Данные аккаунта и резервная копия', 'Account data & backup')}</h3><p>{t('Твои настройки и подборки синхронизируются между устройствами.', 'Your settings and collections sync across devices.')}</p><p className="muted">{syncLabel(data?.syncStatus, english)}</p><div className="inline-form"><button className="secondary-button" disabled={busy} onClick={() => void run('sync')}>{t('Синхронизировать', 'Sync now')}</button><button className="secondary-button" disabled={busy} onClick={() => void run('export')}>{t('Сохранить копию JSON', 'Export JSON backup')}</button><button className="secondary-button" disabled={busy} onClick={() => { if (window.confirm(t('Импортировать настройки из файла? Настройки оформления будут заменены, папки и подборки добавлены. Данные входа останутся.', 'Import settings from a file? Appearance settings will be replaced and collections merged. Sign-in data will stay.'))) void run('import') }}>{t('Восстановить из файла', 'Restore from file')}</button></div><p className="muted">{t('В копию входят настройки, папки и правила подборок.', 'The backup includes settings, folders and collection rules.')}</p>{message && <p role="status">{message}</p>}</section>
+  return <section className="settings-card settings-card-feature backup-settings">
+    <div className="settings-section-head">
+      <div>
+        <h3>{t('Данные аккаунта и резервная копия', 'Account data & backup')}</h3>
+        <p className="muted">{t('Твои настройки и подборки синхронизируются между устройствами.', 'Your settings and collections sync across devices.')}</p>
+      </div>
+      <span className={`settings-sync-pill ${data?.syncStatus === 'synced' ? 'is-synced' : ''}`}>{syncLabel(data?.syncStatus, english)}</span>
+    </div>
+    <div className="settings-action-grid">
+      <button className="settings-action-tile" disabled={busy} onClick={() => void run('sync')}><span className="settings-action-icon"><RefreshCw size={17} /></span><strong>{t('Синхронизировать', 'Sync now')}</strong><small>{t('Обновить данные на сервере', 'Push and pull the latest data')}</small></button>
+      <button className="settings-action-tile" disabled={busy} onClick={() => void run('export')}><span className="settings-action-icon"><Download size={17} /></span><strong>{t('Скачать копию', 'Export backup')}</strong><small>{t('Сохранить настройки в JSON', 'Save settings as JSON')}</small></button>
+      <button className="settings-action-tile" disabled={busy} onClick={() => { if (window.confirm(t('Импортировать настройки из файла? Настройки оформления будут заменены, папки и подборки добавлены. Данные входа останутся.', 'Import settings from a file? Appearance settings will be replaced and collections merged. Sign-in data will stay.'))) void run('import') }}><span className="settings-action-icon"><Upload size={17} /></span><strong>{t('Восстановить', 'Restore')}</strong><small>{t('Загрузить настройки из файла', 'Import settings from a file')}</small></button>
+    </div>
+    <p className="settings-field-hint">{t('В копию входят настройки, папки и правила подборок. Данные входа не сохраняются.', 'The backup includes settings, folders and collection rules. Sign-in data is not included.')}</p>
+    {message && <p role="status" className="settings-message">{message}</p>}
+  </section>
 }
 
 export function PlaybackOptions({ settings, update }: { settings: Settings; update: (key: string, value: unknown) => Promise<void> }) {
   const t = (ru: string, en: string) => settings.language === 'English' ? en : ru
   return <section className="settings-card">
     <h3>{t('Громкость и переходы', 'Loudness & transitions')}</h3>
+    <p className="muted">{t('Баланс громкости и плавность перехода между треками.', 'Volume balance and smooth transitions between tracks.')}</p>
     <label className="setting-row"><span><strong>{t('Выравнивание громкости', 'Volume normalization')}</strong><small>{t('Сглаживает разницу в громкости между треками.', 'Balances the volume between tracks.')}</small></span><input type="checkbox" checked={settings.normalization} onChange={event => void update('normalization', event.target.checked)} /></label>
-    <label className="field-label">{t('Плавный переход', 'Crossfade')}<select value={settings.crossfade_ms} aria-describedby="crossfade-description" onChange={event => void update('crossfade_ms', Number(event.target.value))}>{[0, 2000, 4000, 6000, 8000].map(ms => <option key={ms} value={ms}>{ms ? t(`${ms / 1000} секунд`, `${ms / 1000} seconds`) : t('Выключен', 'Off')}</option>)}</select></label>
-    <p id="crossfade-description" className="muted">{t('Плавно смешивает конец одного трека с началом следующего.', 'Smoothly blends the end of one track into the next.')}</p>
+    <div className="settings-field-block">
+      <div className="settings-field-head"><strong>{t('Плавный переход', 'Crossfade')}</strong></div>
+      <div className="settings-segmented settings-segmented-wrap" role="group" aria-label={t('Плавный переход', 'Crossfade')}>
+        {[0, 2000, 4000, 6000, 8000].map(ms => <button key={ms} type="button" className={settings.crossfade_ms === ms ? 'active' : ''} aria-pressed={settings.crossfade_ms === ms} onClick={() => void update('crossfade_ms', ms)}>{ms ? `${ms / 1000} ${t('сек', 'sec')}` : t('Выкл', 'Off')}</button>)}
+      </div>
+      <p id="crossfade-description" className="settings-field-hint">{t('Плавно смешивает конец одного трека с началом следующего.', 'Smoothly blends the end of one track into the next.')}</p>
+    </div>
     <label className="setting-row"><span><strong>{t('Без пауз между треками', 'Gapless playback')}</strong><small>{t('Убирает паузы между треками.', 'Removes pauses between tracks.')}</small></span><input type="checkbox" checked={settings.gapless} onChange={event => void update('gapless', event.target.checked)} /></label>
   </section>
 }

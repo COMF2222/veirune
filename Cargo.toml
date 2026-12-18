@@ -1,6 +1,6 @@
 [package]
 name = "fastcloud"
-version = "0.4.33"
+version = "1.0.0"
 edition = "2024"
 description = "Native SoundCloud client"
 license = "MIT"

@@ -1,3 +1,4 @@
+
 import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { getCurrentWindow } from '@tauri-apps/api/window'
@@ -37,7 +38,7 @@ export function WindowControls() {
     if (api.preview) return
     const drag = (event: MouseEvent) => {
       const target = event.target instanceof Element ? event.target : null
-      if (event.button !== 0 || !target?.closest('.topbar, .sidebar-toolbar, .lyrics-panel-header, .now-playing-header, .login-screen, .mini-player .player-bar, [data-window-drag]')) return
+      if (event.button !== 0 || !target?.closest('.topbar, .sidebar-toolbar, .lyrics-panel-header, .login-screen, .mini-player .player-bar, [data-window-drag]')) return
       if (target.closest('button, a, input, textarea, select, label, [role="separator"], .login-card')) return
       if (event.detail === 2 && !mini) { void action('maximize'); return }
       void getCurrentWindow().startDragging().catch(() => setError(true))
