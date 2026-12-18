@@ -132,8 +132,23 @@ pub struct Settings {
     /// at build time; the owner may override it for development.
     #[serde(default)]
     pub discord_client_id: String,
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub discord_presence: bool,
+    /// What the Discord activity card reveals about the current track.
+    #[serde(default)]
+    pub discord_show: DiscordDisplay,
+    /// Which field Discord shows in the member-list status line.
+    #[serde(default)]
+    pub discord_status_line: DiscordStatusLine,
+    /// Replace the status line with the current synchronized lyric line.
+    #[serde(default = "default_true")]
+    pub discord_lyrics: bool,
+    /// Hide the Discord activity while playback is paused.
+    #[serde(default)]
+    pub discord_hide_on_pause: bool,
+    /// Show the "Listen on SoundCloud" button on the activity.
+    #[serde(default = "default_true")]
+    pub discord_button: bool,
     /// Audio segment cache quota in MiB. Zero disables persistent audio caching.
     #[serde(default = "default_audio_cache_limit_mb")]
     pub audio_cache_limit_mb: u64,
@@ -328,7 +343,12 @@ impl Default for Settings {
             lyrics_auto_scroll: true,
             background_style_version: 1,
             discord_client_id: String::new(),
-            discord_presence: false,
+            discord_presence: true,
+            discord_show: DiscordDisplay::Track,
+            discord_status_line: DiscordStatusLine::Track,
+            discord_lyrics: true,
+            discord_hide_on_pause: false,
+            discord_button: true,
             audio_cache_limit_mb: default_audio_cache_limit_mb(),
             volume: 0.8,
             balance: 0.0,
@@ -532,6 +552,26 @@ impl Language {
             Self::Russian => russian,
         }
     }
+}
+
+/// How much of the current track is revealed in Discord Rich Presence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum DiscordDisplay {
+    #[default]
+    Track,
+    Artist,
+    Activity,
+}
+
+/// Field Discord uses for the compact "Listening to …" member-list status.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum DiscordStatusLine {
+    App,
+    #[default]
+    Track,
+    Artist,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]

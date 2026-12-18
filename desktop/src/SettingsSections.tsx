@@ -10,6 +10,7 @@ import { ThemeSettings } from './ThemeSettings'
 import { ColorPicker } from './ColorPicker'
 import { ImportRecovery } from './ImportRecovery'
 import { SpotifyImport } from './SpotifyImport'
+import { DiscordPresenceSettings } from './DiscordPresence'
 
 const sizeLabel = (bytes: number) => bytes >= 1073741824 ? `${(bytes / 1073741824).toFixed(2)} GiB` : `${(bytes / 1048576).toFixed(1)} MiB`
 
@@ -18,7 +19,6 @@ export type SettingsSection = 'general' | 'appearance' | 'sound' | 'integrations
 export function SettingsSections({ section, settings, update, showDeveloperSettings }: { section: SettingsSection; settings: Settings; update: (key: string, value: unknown) => Promise<void>; showDeveloperSettings: boolean }) {
   const queryClient = useQueryClient()
   const [background, setBackground] = useState('')
-  const [discord, setDiscord] = useState('')
   const [token, setToken] = useState('')
   const [checkingToken, setCheckingToken] = useState(false)
   const [tokenCheck, setTokenCheck] = useState('')
@@ -39,8 +39,7 @@ export function SettingsSections({ section, settings, update, showDeveloperSetti
   const { data: storage, refetch: refetchStorage } = useQuery({ queryKey: ['storage-report'], queryFn: api.storageReport, enabled: section === 'storage' })
   useEffect(() => {
     setBackground(settings.background_image?.startsWith('https://') ? settings.background_image : '')
-    setDiscord(settings.discord_client_id)
-  }, [settings.background_image, settings.discord_client_id])
+  }, [settings.background_image])
   const choose = async (kind: 'background' | 'font') => {
     try {
       const path = await ({ background: api.pickBackground, font: api.pickFont }[kind])()
@@ -169,13 +168,7 @@ export function SettingsSections({ section, settings, update, showDeveloperSetti
 
   if (section === 'integrations') return <>
     <ImportRecovery english={settings.language === 'English'} />
-    <div className="settings-card">
-      <h3>Discord Rich Presence</h3>
-      <p className="muted">{t('Показывай текущий трек в Discord на этом компьютере.', 'Show the current track in Discord on this computer.')}</p>
-      <label className="setting-row"><span>{t('Показывать текущий трек', 'Show current track')}</span><input type="checkbox" disabled={!settings.discord_client_id} checked={settings.discord_presence} onChange={event => void update('discord_presence', event.target.checked)} /></label>
-      {!settings.discord_client_id && <p className="muted">{t('В этой сборке не настроено подключение к Discord.', 'Discord is not configured in this build.')}</p>}
-      {showDeveloperSettings && <details className="advanced-setting"><summary>{t('Настройка для разработчика', 'Developer setting')}</summary><label className="field-label">Application ID<div className="inline-form"><input value={discord} onChange={event => setDiscord(event.target.value)} placeholder="Application ID" /><button className="secondary-button" onClick={() => void update('discord_client_id', discord.trim())}>{t('Сохранить', 'Save')}</button></div></label></details>}
-    </div>
+    <DiscordPresenceSettings settings={settings} update={update} showDeveloperSettings={showDeveloperSettings} />
     <details className="settings-more settings-more-single">
       <summary>{t('Импорт из Spotify', 'Import from Spotify')}</summary>
       <SpotifyImport english={settings.language === 'English'} />

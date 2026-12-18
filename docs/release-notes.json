@@ -1069,6 +1069,25 @@
           "Fixed the liked shelf disappearing after a like: the list no longer vanishes while refreshing, and new likes are applied immediately."
         ]
       }
+    },
+    {
+      "version": "1.0.3",
+      "ru": {
+        "title": "Discord Rich Presence с настройками",
+        "changes": [
+          "Discord Rich Presence исправлен: статус появляется, даже если Discord запущен позже или музыка стоит на паузе.",
+          "Добавлены настройки: что показывать (трек, только автор или только активность), строка статуса, текст песни в статусе, скрывать на паузе и кнопка SoundCloud.",
+          "В настройках видно состояние подключения к Discord. Интеграция теперь работает и в локальных, и в Linux-сборках."
+        ]
+      },
+      "en": {
+        "title": "Discord Rich Presence with settings",
+        "changes": [
+          "Fixed Discord Rich Presence: the status appears even if Discord starts later or playback is paused.",
+          "Added settings for what to show (track, artist only or activity only), the status line, lyrics in the status, hiding while paused and the SoundCloud button.",
+          "The settings page now shows the Discord connection state. The integration also works in local and Linux builds."
+        ]
+      }
     }
   ]
 }

@@ -1,13 +1,17 @@
 //! Non-blocking Discord Rich Presence worker.
 
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crossbeam_channel::{Receiver, Sender};
 use discord_rich_presence::{
     DiscordIpc, DiscordIpcClient,
-    activity::{Activity, ActivityType, Assets, Button, Timestamps},
+    activity::{Activity, ActivityType, Assets, Button, StatusDisplayType, Timestamps},
 };
+use serde::Serialize;
+
+use crate::config::{DiscordDisplay, DiscordStatusLine};
 
 #[derive(Debug, Clone)]
 pub struct NowPlaying {
@@ -18,10 +22,44 @@ pub struct NowPlaying {
     pub duration_secs: i64,
     pub elapsed_secs: i64,
     pub playing: bool,
+    pub lyric: Option<String>,
+}
+
+/// Display preferences applied by the worker to every presence update.
+#[derive(Debug, Clone)]
+pub struct Config {
+    pub client_id: Option<String>,
+    pub display: DiscordDisplay,
+    pub status_line: DiscordStatusLine,
+    pub lyrics: bool,
+    pub hide_on_pause: bool,
+    pub button: bool,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            client_id: None,
+            display: DiscordDisplay::Track,
+            status_line: DiscordStatusLine::Track,
+            lyrics: true,
+            hide_on_pause: false,
+            button: true,
+        }
+    }
+}
+
+/// Snapshot of the IPC connection for the settings page.
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Status {
+    pub configured: bool,
+    pub connected: bool,
+    pub error: Option<String>,
 }
 
 enum Command {
-    Configure(Option<String>),
+    Configure(Option<Config>),
     Activity(NowPlaying),
     Clear,
     Shutdown,
@@ -35,33 +73,37 @@ const RETRY_INITIAL: Duration = Duration::from_secs(2);
 const RETRY_TICK: Duration = Duration::from_secs(1);
 
 struct WorkerState {
-    client_id: Option<String>,
+    config: Option<Config>,
     client: Option<DiscordIpcClient>,
     latest: Option<NowPlaying>,
     retry_at: Instant,
     retry_delay: Duration,
+    status: Arc<Mutex<Status>>,
 }
 
-/// Sends presence updates to a dedicated thread so Discord IPC never stalls egui.
+/// Sends presence updates to a dedicated thread so Discord IPC never stalls UI.
 pub struct Presence {
     tx: Sender<Command>,
+    status: Arc<Mutex<Status>>,
 }
 
 impl Presence {
     pub fn spawn() -> Self {
         let (tx, rx) = crossbeam_channel::unbounded();
+        let status = Arc::new(Mutex::new(Status::default()));
+        let worker_status = status.clone();
         thread::Builder::new()
             .name("fastcloud-discord".to_owned())
-            .spawn(move || run(rx))
+            .spawn(move || run(rx, worker_status))
             .unwrap_or_else(|error| {
                 log::warn!("Discord worker unavailable: {error}");
                 thread::spawn(|| {})
             });
-        Self { tx }
+        Self { tx, status }
     }
 
-    pub fn configure(&self, client_id: Option<String>) {
-        let _ = self.tx.send(Command::Configure(client_id));
+    pub fn configure(&self, config: Option<Config>) {
+        let _ = self.tx.send(Command::Configure(config));
     }
 
     pub fn update(&self, track: NowPlaying) {
@@ -71,6 +113,13 @@ impl Presence {
     pub fn clear(&self) {
         let _ = self.tx.send(Command::Clear);
     }
+
+    pub fn status(&self) -> Status {
+        self.status
+            .lock()
+            .map(|status| status.clone())
+            .unwrap_or_default()
+    }
 }
 
 impl Drop for Presence {
@@ -79,13 +128,32 @@ impl Drop for Presence {
     }
 }
 
-fn run(rx: Receiver<Command>) {
+fn publish(state: &WorkerState, configured: bool, connected: bool, error: Option<String>) {
+    if let Ok(mut status) = state.status.lock() {
+        *status = Status {
+            configured,
+            connected,
+            error,
+        };
+    }
+}
+
+fn normalized_config(mut config: Config) -> Option<Config> {
+    config.client_id = config
+        .client_id
+        .map(|id| id.trim().to_owned())
+        .filter(|id| !id.is_empty());
+    config.client_id.is_some().then_some(config)
+}
+
+fn run(rx: Receiver<Command>, status: Arc<Mutex<Status>>) {
     let mut state = WorkerState {
-        client_id: None,
+        config: None,
         client: None,
         latest: None,
         retry_at: Instant::now(),
         retry_delay: RETRY_INITIAL,
+        status,
     };
     loop {
         match rx.recv_timeout(RETRY_TICK) {
@@ -95,35 +163,39 @@ fn run(rx: Receiver<Command>) {
             }
             Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
             Ok(command) => match command {
-                Command::Configure(client_id) => {
-                    close(&mut state.client);
-                    state.client_id = client_id
-                        .map(|id| id.trim().to_owned())
-                        .filter(|id| !id.is_empty());
+                Command::Configure(config) => {
+                    let next = config.and_then(normalized_config);
+                    let same_client = state
+                        .config
+                        .as_ref()
+                        .and_then(|current| current.client_id.as_deref())
+                        == next.as_ref().and_then(|next| next.client_id.as_deref())
+                        && state.client.is_some();
+                    state.config = next;
                     state.retry_at = Instant::now();
                     state.retry_delay = RETRY_INITIAL;
+                    if state.config.is_none() {
+                        close(&mut state.client);
+                        publish(&state, false, false, None);
+                    } else if same_client {
+                        try_apply(&mut state);
+                    } else {
+                        close(&mut state.client);
+                        publish(&state, true, false, None);
+                    }
                 }
                 Command::Activity(track) => {
-                    if track.playing && state.latest.as_ref().is_none_or(|previous| !previous.playing) {
+                    let was_playing = state.latest.as_ref().is_some_and(|previous| previous.playing);
+                    if track.playing && !was_playing {
                         state.retry_at = Instant::now();
+                        state.retry_delay = RETRY_INITIAL;
                     }
                     state.latest = Some(track);
-                    let failed = state
-                        .client
-                        .as_mut()
-                        .zip(state.latest.as_ref())
-                        .and_then(|(client, track)| set_activity(client, track).err());
-                    if let Some(error) = failed {
-                        log::warn!("Discord Rich Presence update failed: {error}");
-                        close(&mut state.client);
-                        schedule_retry(&mut state);
-                    }
+                    try_apply(&mut state);
                 }
                 Command::Clear => {
                     state.latest = None;
-                    if let Some(active) = state.client.as_mut() {
-                        let _ = active.clear_activity();
-                    }
+                    try_apply(&mut state);
                 }
                 Command::Shutdown => {
                     close(&mut state.client);
@@ -132,36 +204,76 @@ fn run(rx: Receiver<Command>) {
             },
         }
 
-        if state.client.is_none()
-            && state.client_id.is_some()
-            && state.latest.as_ref().is_some_and(|track| track.playing)
-            && Instant::now() >= state.retry_at
-        {
+        if state.config.is_some() && state.client.is_none() && Instant::now() >= state.retry_at {
             reconnect(&mut state);
         }
     }
 }
 
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
+        .min(i64::MAX as u128) as i64
+}
+
+fn apply_latest(
+    client: &mut DiscordIpcClient,
+    config: &Config,
+    latest: Option<&NowPlaying>,
+    now_ms: i64,
+) -> Result<(), String> {
+    match latest.and_then(|track| activity_for(track, now_ms, config)) {
+        Some(activity) => client.set_activity(activity),
+        None => client.clear_activity(),
+    }
+    .map_err(|error| error.to_string())
+}
+
+fn try_apply(state: &mut WorkerState) {
+    let result = {
+        let Some(client) = state.client.as_mut() else {
+            return;
+        };
+        let Some(config) = state.config.as_ref() else {
+            return;
+        };
+        apply_latest(client, config, state.latest.as_ref(), now_ms())
+    };
+    match result {
+        Ok(()) => publish(state, true, true, None),
+        Err(error) => {
+            log::warn!("Discord Rich Presence update failed: {error}");
+            close(&mut state.client);
+            publish(state, true, false, Some(error));
+            schedule_retry(state);
+        }
+    }
+}
+
 fn reconnect(state: &mut WorkerState) {
-    let Some(client_id) = state.client_id.as_deref() else {
+    let Some(config) = state.config.clone() else {
         return;
     };
-    let Some(track) = state.latest.as_ref() else {
+    let Some(client_id) = config.client_id.as_deref() else {
         return;
     };
     let mut next = DiscordIpcClient::new(client_id);
     let result = next
         .connect()
         .map_err(|error| error.to_string())
-        .and_then(|()| set_activity(&mut next, track));
+        .and_then(|()| apply_latest(&mut next, &config, state.latest.as_ref(), now_ms()));
     match result {
         Ok(()) => {
             state.client = Some(next);
             state.retry_delay = RETRY_INITIAL;
+            publish(state, true, true, None);
         }
         Err(error) => {
             log::warn!("Discord Rich Presence connection failed: {error}");
             let _ = next.close();
+            publish(state, true, false, Some(error));
             schedule_retry(state);
         }
     }
@@ -178,48 +290,225 @@ fn close(client: &mut Option<DiscordIpcClient>) {
     }
 }
 
-fn activity_for(track: &NowPlaying, now_ms: i64) -> Option<Activity<'_>> {
-    // Discord can keep counting the activity session even without timestamps.
-    // Clear the listening activity on pause instead of publishing a paused song.
-    if !track.playing { return None; }
-    let start = now_ms.saturating_sub(track.elapsed_secs.max(0).saturating_mul(1000));
-    let large_image = track.artwork_url.as_deref().unwrap_or("fastcloud");
-    let mut activity = Activity::new()
-        .activity_type(ActivityType::Listening)
-        .details(&track.title)
-        .state(&track.artist)
-        .assets(Assets::new().large_image(large_image))
-        .timestamps(Timestamps::new().start(start)
-            .end(start.saturating_add(track.duration_secs.max(0).saturating_mul(1000))));
-    if let Some(url) = track.track_url.as_deref() {
-        activity = activity.buttons(vec![Button::new("Listen on SoundCloud", url)]);
+fn clean_text(value: &str) -> Option<String> {
+    let cleaned = value.split_whitespace().collect::<Vec<_>>().join(" ");
+    if cleaned.is_empty() {
+        return None;
     }
-    Some(activity)
+    Some(cleaned.chars().take(128).collect())
 }
 
-fn set_activity(client: &mut DiscordIpcClient, track: &NowPlaying) -> Result<(), String> {
-    let now_ms = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default()
-        .as_millis().min(i64::MAX as u128) as i64;
-    match activity_for(track, now_ms) {
-        Some(activity) => client.set_activity(activity),
-        None => client.clear_activity(),
-    }.map_err(|error| error.to_string())
+fn activity_for(track: &NowPlaying, now_ms: i64, config: &Config) -> Option<Activity<'static>> {
+    if !track.playing && config.hide_on_pause {
+        return None;
+    }
+    let title = clean_text(&track.title);
+    let artist = clean_text(&track.artist);
+    let lyric = if config.lyrics {
+        track.lyric.as_deref().and_then(clean_text)
+    } else {
+        None
+    };
+    let mut activity = Activity::new()
+        .name("Veirune")
+        .activity_type(ActivityType::Listening);
+
+    if config.display == DiscordDisplay::Activity {
+        return Some(activity.status_display_type(StatusDisplayType::Name));
+    }
+
+    let details = match config.display {
+        DiscordDisplay::Track => title.clone().or_else(|| artist.clone()),
+        DiscordDisplay::Artist => artist.clone().or_else(|| title.clone()),
+        DiscordDisplay::Activity => None,
+    };
+    if let Some(details) = details {
+        activity = activity.details(details);
+    }
+    let state = match config.display {
+        DiscordDisplay::Track => lyric.clone().or_else(|| artist.clone()),
+        DiscordDisplay::Artist => lyric.clone(),
+        DiscordDisplay::Activity => None,
+    };
+    if let Some(state) = state {
+        activity = activity.state(state);
+    }
+
+    let status_display = if lyric.is_some() {
+        StatusDisplayType::State
+    } else {
+        match config.status_line {
+            DiscordStatusLine::App => StatusDisplayType::Name,
+            DiscordStatusLine::Track => StatusDisplayType::Details,
+            DiscordStatusLine::Artist => match config.display {
+                DiscordDisplay::Track => StatusDisplayType::State,
+                _ => StatusDisplayType::Details,
+            },
+        }
+    };
+    activity = activity.status_display_type(status_display);
+
+    if let Some(artwork) = track
+        .artwork_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|url| url.starts_with("https://") || url.starts_with("http://"))
+    {
+        let mut assets = Assets::new().large_image(artwork.to_owned());
+        if let Some(title) = title.as_ref() {
+            assets = assets.large_text(title.clone());
+        }
+        activity = activity.assets(assets);
+    }
+
+    if track.playing {
+        let start = now_ms.saturating_sub(track.elapsed_secs.max(0).saturating_mul(1000));
+        activity = activity.timestamps(
+            Timestamps::new()
+                .start(start)
+                .end(start.saturating_add(track.duration_secs.max(0).saturating_mul(1000))),
+        );
+    }
+
+    if config.button {
+        if let Some(url) = track
+            .track_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|url| {
+                (url.starts_with("https://") || url.starts_with("http://")) && url.len() <= 512
+            })
+        {
+            activity = activity.buttons(vec![Button::new("Listen on SoundCloud", url.to_owned())]);
+        }
+    }
+
+    Some(activity)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn track(playing: bool) -> NowPlaying {
+        NowPlaying {
+            title: "Song".into(),
+            artist: "Artist".into(),
+            artwork_url: None,
+            track_url: None,
+            duration_secs: 180,
+            elapsed_secs: 65,
+            playing,
+            lyric: None,
+        }
+    }
+
     #[test]
-    fn pause_clears_the_activity_and_resume_uses_the_saved_position_in_milliseconds() {
-        let mut track = NowPlaying { title:"Song".into(), artist:"Artist".into(), artwork_url:None,
-            track_url:None, duration_secs:180, elapsed_secs:65, playing:false };
-        assert!(activity_for(&track, 1_800_000_000_000).is_none());
-        track.playing = true;
-        let value = serde_json::to_value(activity_for(&track, 1_800_000_000_000).unwrap()).unwrap();
+    fn pause_hides_only_when_requested_and_resume_keeps_position() {
+        let config = Config::default();
+        let mut current = track(false);
+        assert!(activity_for(&current, 1_800_000_000_000, &config).is_some());
+        current.playing = true;
+        let value = serde_json::to_value(
+            activity_for(&current, 1_800_000_000_000, &config).unwrap(),
+        )
+        .unwrap();
         assert_eq!(value["timestamps"]["start"], 1_799_999_935_000i64);
         assert_eq!(value["timestamps"]["end"], 1_800_000_115_000i64);
         assert_eq!(value["state"], "Artist");
+
+        let hide = Config {
+            hide_on_pause: true,
+            ..Config::default()
+        };
+        current.playing = false;
+        assert!(activity_for(&current, 1_800_000_000_000, &hide).is_none());
+    }
+
+    #[test]
+    fn display_modes_and_status_line_shape_the_activity() {
+        let mut current = track(true);
+        current.track_url = Some("https://soundcloud.com/artist/song".into());
+        let all = serde_json::to_value(
+            activity_for(&current, 1_800_000_000_000, &Config::default()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(all["details"], "Song");
+        assert_eq!(all["state"], "Artist");
+        assert_eq!(all["status_display_type"], 2);
+        assert_eq!(all["buttons"][0]["label"], "Listen on SoundCloud");
+
+        let artist = Config {
+            display: DiscordDisplay::Artist,
+            ..Config::default()
+        };
+        let value = serde_json::to_value(
+            activity_for(&current, 1_800_000_000_000, &artist).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(value["details"], "Artist");
+        assert!(value.get("state").is_none());
+        assert_eq!(value["status_display_type"], 2);
+
+        let app_status = Config {
+            status_line: DiscordStatusLine::App,
+            ..Config::default()
+        };
+        let value = serde_json::to_value(
+            activity_for(&current, 1_800_000_000_000, &app_status).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(value["status_display_type"], 0);
+
+        let activity_only = Config {
+            display: DiscordDisplay::Activity,
+            ..Config::default()
+        };
+        let value = serde_json::to_value(
+            activity_for(&current, 1_800_000_000_000, &activity_only).unwrap(),
+        )
+        .unwrap();
+        assert!(value.get("details").is_none());
+        assert!(value.get("state").is_none());
+        assert!(value.get("buttons").is_none());
+        assert_eq!(value["status_display_type"], 0);
+    }
+
+    #[test]
+    fn synced_lyrics_replace_the_status_line_and_buttons_can_be_hidden() {
+        let mut current = track(true);
+        current.lyric = Some("Current line".into());
+        current.track_url = Some("https://soundcloud.com/artist/song".into());
+        let config = Config::default();
+        let value = serde_json::to_value(
+            activity_for(&current, 1_800_000_000_000, &config).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(value["state"], "Current line");
+        assert_eq!(value["status_display_type"], 1);
+
+        let no_lyrics = Config {
+            lyrics: false,
+            button: false,
+            ..Config::default()
+        };
+        let value = serde_json::to_value(
+            activity_for(&current, 1_800_000_000_000, &no_lyrics).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(value["state"], "Artist");
+        assert_eq!(value["status_display_type"], 2);
+        assert!(value.get("buttons").is_none());
+    }
+
+    #[test]
+    fn long_lines_are_trimmed_to_discords_limit() {
+        let mut current = track(true);
+        current.title = format!("  {}\nsecond line  ", "a".repeat(200));
+        let value =
+            serde_json::to_value(activity_for(&current, 0, &Config::default()).unwrap()).unwrap();
+        assert_eq!(value["details"].as_str().unwrap().chars().count(), 128);
+        assert!(!value["details"].as_str().unwrap().contains('\n'));
     }
 
     #[test]

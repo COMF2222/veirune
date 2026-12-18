@@ -548,8 +548,16 @@ impl App {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_nanos() as u64);
         let discord = crate::desktop::discord::Presence::spawn();
-        if settings.discord_presence && !settings.discord_client_id.trim().is_empty() {
-            discord.configure(Some(settings.discord_client_id.clone()));
+        let discord_id = settings.discord_client_id.trim().to_owned();
+        if settings.discord_presence && !discord_id.is_empty() {
+            discord.configure(Some(crate::desktop::discord::Config {
+                client_id: Some(discord_id),
+                display: settings.discord_show,
+                status_line: settings.discord_status_line,
+                lyrics: settings.discord_lyrics,
+                hide_on_pause: settings.discord_hide_on_pause,
+                button: settings.discord_button,
+            }));
         }
         Self {
             player,
@@ -3341,12 +3349,20 @@ impl eframe::App for App {
 
 impl App {
     pub fn reload_discord_presence(&mut self) {
-        let client_id = self
+        let config = self
             .settings
             .discord_presence
             .then(|| self.settings.discord_client_id.trim().to_owned())
-            .filter(|id| !id.is_empty());
-        self.discord.configure(client_id);
+            .filter(|id| !id.is_empty())
+            .map(|client_id| crate::desktop::discord::Config {
+                client_id: Some(client_id),
+                display: self.settings.discord_show,
+                status_line: self.settings.discord_status_line,
+                lyrics: self.settings.discord_lyrics,
+                hide_on_pause: self.settings.discord_hide_on_pause,
+                button: self.settings.discord_button,
+            });
+        self.discord.configure(config);
         // Force the next player poll to publish the current paused/playing state.
         self.last_discord_playing = !self.player.state.lock().is_playing;
     }
@@ -3763,6 +3779,7 @@ impl App {
                     duration_secs: (track.effective_duration_ms() / 1000) as i64,
                     elapsed_secs: (pos / 1000) as i64,
                     playing,
+                    lyric: None,
                 });
             }
         } else if track_changed {

@@ -100,6 +100,7 @@ struct AppState {
     demo_liked_playlists: Mutex<std::collections::HashSet<u64>>,
     last_eq_track: Mutex<Option<u64>>,
     last_presence: Mutex<Option<PresenceStamp>>,
+    discord_lyric: Mutex<Option<(u64, String)>>,
     visualiser: Mutex<vis::Analyser>,
     image_cache: artwork::ArtworkCache,
     wave: Arc<wave::Engine>,
@@ -158,6 +159,21 @@ struct WaveSession {
     busy: bool,
     last_attempt: Option<std::time::Instant>,
     filters: WaveFilters,
+}
+
+fn presence_config(settings: &config::Settings) -> Option<discord::Config> {
+    let client_id = settings.discord_client_id.trim();
+    if !settings.discord_presence || client_id.is_empty() {
+        return None;
+    }
+    Some(discord::Config {
+        client_id: Some(client_id.to_owned()),
+        display: settings.discord_show,
+        status_line: settings.discord_status_line,
+        lyrics: settings.discord_lyrics,
+        hide_on_pause: settings.discord_hide_on_pause,
+        button: settings.discord_button,
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -438,8 +454,12 @@ impl AppState {
             .build()?;
         let mut settings = config::Settings::load().unwrap_or_default();
         if settings.discord_client_id.trim().is_empty() {
+            // The Discord application id is public and embedded in release
+            // builds. Keep the released application id as a fallback so local
+            // builds and Linux packages have a working out-of-box integration.
             settings.discord_client_id = option_env!("FASTCLOUD_DISCORD_CLIENT_ID")
                 .filter(|id| !id.trim().is_empty())
+                .or(Some("1554625285545005137"))
                 .unwrap_or_default()
                 .to_owned();
         }
@@ -535,9 +555,7 @@ impl AppState {
             });
         }
         let presence = discord::Presence::spawn();
-        if settings.discord_presence {
-            presence.configure(Some(settings.discord_client_id.clone()));
-        }
+        presence.configure(presence_config(&settings));
         let restored_wave = if !demo && (settings.last_wave_active || settings.autoplay) {
             player.as_ref().and_then(|player| {
                 let playback = player.state.lock();
@@ -666,6 +684,7 @@ impl AppState {
             demo_liked_playlists: Mutex::new(std::collections::HashSet::new()),
             last_eq_track: Mutex::new(None),
             last_presence: Mutex::new(None),
+            discord_lyric: Mutex::new(None),
             visualiser: Mutex::new(vis::Analyser::default()),
             image_cache: artwork::ArtworkCache::new(config::app_paths()?.cover_cache.join("tauri"))?,
             wave,
@@ -817,6 +836,60 @@ fn web_playback_report(state: tauri::State<'_, AppState>, generation: u64, event
     }
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DiscordPresenceState {
+    configured: bool,
+    connected: bool,
+    error: Option<String>,
+    lyric: Option<String>,
+}
+
+#[tauri::command]
+fn discord_presence_status(state: tauri::State<'_, AppState>) -> DiscordPresenceState {
+    let status = state.presence.status();
+    let track_id = state.player.as_ref().and_then(|player| {
+        let playback = player.state.lock();
+        playback
+            .current
+            .and_then(|index| playback.queue.get(index))
+            .map(|track| track.id)
+    });
+    let lyric = state
+        .discord_lyric
+        .lock()
+        .as_ref()
+        .filter(|(id, _)| Some(*id) == track_id)
+        .map(|(_, text)| text.clone());
+    DiscordPresenceState {
+        configured: status.configured,
+        connected: status.connected,
+        error: status.error,
+        lyric,
+    }
+}
+
+#[tauri::command]
+fn set_discord_lyric(state: tauri::State<'_, AppState>, track_id: Option<u64>, text: Option<String>) {
+    let next = track_id.zip(
+        text.map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+            .map(|value| value.chars().take(120).collect::<String>()),
+    );
+    let changed = {
+        let mut lyric = state.discord_lyric.lock();
+        if *lyric != next {
+            *lyric = next;
+            true
+        } else {
+            false
+        }
+    };
+    if changed {
+        *state.last_presence.lock() = None;
+    }
+}
+
 #[tauri::command]
 async fn player_state(
     state: tauri::State<'_, AppState>,
@@ -844,6 +917,12 @@ async fn player_state(
                 sent_at: std::time::Instant::now(),
             };
             if presence_due(*last_presence, stamp) {
+                let lyric = state
+                    .discord_lyric
+                    .lock()
+                    .as_ref()
+                    .filter(|(id, _)| *id == track.id)
+                    .map(|(_, text)| text.clone());
                 state.presence.update(discord::NowPlaying {
                     title: track.title.clone(),
                     artist: track.artist().to_owned(),
@@ -852,6 +931,7 @@ async fn player_state(
                     duration_secs: (current.duration_ms / 1000) as i64,
                     elapsed_secs: (current.position_ms / 1000) as i64,
                     playing: current.is_playing && !current.loading,
+                    lyric,
                 });
                 *last_presence = Some(stamp);
             }
@@ -3056,21 +3136,25 @@ fn set_setting(
         }
         "discord_client_id" => {
             settings.discord_client_id = value.as_str().ok_or("Expected text")?.to_owned();
-            *state.last_presence.lock() = None;
-            if settings.discord_presence {
-                state
-                    .presence
-                    .configure(Some(settings.discord_client_id.clone()));
-            }
         }
         "discord_presence" => {
             settings.discord_presence = value.as_bool().ok_or("Expected true or false")?;
-            *state.last_presence.lock() = None;
-            state.presence.configure(
-                settings
-                    .discord_presence
-                    .then(|| settings.discord_client_id.clone()),
-            );
+        }
+        "discord_show" => {
+            settings.discord_show = serde_json::from_value(value).map_err(|e| e.to_string())?;
+        }
+        "discord_status_line" => {
+            settings.discord_status_line =
+                serde_json::from_value(value).map_err(|e| e.to_string())?;
+        }
+        "discord_lyrics" => {
+            settings.discord_lyrics = value.as_bool().ok_or("Expected true or false")?;
+        }
+        "discord_hide_on_pause" => {
+            settings.discord_hide_on_pause = value.as_bool().ok_or("Expected true or false")?;
+        }
+        "discord_button" => {
+            settings.discord_button = value.as_bool().ok_or("Expected true or false")?;
         }
         "audio_cache_limit_mb" => {
             settings.audio_cache_limit_mb = value.as_u64().ok_or("Expected a number")?.min(10240);
@@ -3124,11 +3208,18 @@ fn set_setting(
         }
         _ => return Err("Unknown setting".into()),
     }
+    let discord_update = key
+        .starts_with("discord_")
+        .then(|| presence_config(&settings));
     settings.save().map_err(|e| e.to_string())?;
     if let Some(player) = &state.player { player.set_audio_preferences(settings.normalization,settings.crossfade_ms,settings.gapless); }
     state.wave.configure(&settings);
     state.personal.preferences_changed(&settings);
     drop(settings);
+    if let Some(config) = discord_update {
+        *state.last_presence.lock() = None;
+        state.presence.configure(config);
+    }
     if key == "eq_auto" {
         *state.last_eq_track.lock() = None;
     }
@@ -4081,6 +4172,8 @@ pub fn run() {
             player_state,
             web_playback_state,
             web_playback_report,
+            discord_presence_status,
+            set_discord_lyric,
             image_data,
             image_palette,
             save_artwork,

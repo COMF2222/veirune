@@ -5264,3 +5264,231 @@ html[data-quality="eco"] .v-cover-colors {
   padding-top: 14px;
   border-top: 1px solid var(--set-line);
 }
+
+/* Discord Rich Presence settings. */
+.settings-body .discord-presence {
+  padding: 16px 20px 18px;
+}
+
+.settings-body .discord-presence-head {
+  min-height: 0;
+  padding: 0;
+  gap: 16px;
+  align-items: center;
+}
+
+.discord-presence-head-copy {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  min-width: 0;
+  flex: 1;
+}
+
+.discord-presence-head-copy > span:last-child {
+  min-width: 0;
+}
+
+.discord-presence-icon {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  flex: none;
+  border-radius: 12px;
+  background: var(--set-soft);
+  color: var(--accent-readable, var(--accent));
+}
+
+.settings-body .discord-presence-head strong {
+  display: block;
+  color: var(--text);
+  font-size: calc(14px * var(--interface-text-scale, 1));
+  font-weight: 650;
+  letter-spacing: -0.005em;
+}
+
+.settings-body .discord-presence-head small {
+  display: block;
+  margin-top: 4px;
+  color: var(--text-muted);
+  font-size: calc(11px * var(--interface-text-scale, 1));
+  font-weight: 400;
+  line-height: 1.4;
+}
+
+.discord-presence-connection {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--set-line);
+  color: var(--text);
+  font-size: calc(11.5px * var(--interface-text-scale, 1));
+  font-weight: 600;
+}
+
+.discord-presence-dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--text-muted) 55%, transparent);
+}
+
+.discord-presence-dot.online {
+  background: #37d792;
+  box-shadow: 0 0 0 3px color-mix(in srgb, #37d792 18%, transparent);
+}
+
+.discord-presence-dot.pending {
+  background: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+.discord-presence-dot.offline {
+  background: #ef6a5a;
+  box-shadow: 0 0 0 3px color-mix(in srgb, #ef6a5a 16%, transparent);
+}
+
+.discord-presence-info {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-muted);
+  cursor: help;
+}
+
+.discord-presence-body {
+  display: flex;
+  flex-direction: column;
+  transition: opacity 160ms;
+}
+
+.discord-presence-body.is-paused {
+  opacity: 0.62;
+}
+
+.discord-presence-split {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 14px 0;
+}
+
+.settings-body .discord-presence-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+  font-size: calc(12.5px * var(--interface-text-scale, 1));
+  font-weight: 650;
+}
+
+.discord-presence-segment {
+  width: 100%;
+  min-width: 0;
+}
+
+.discord-presence-split .discord-presence-segment {
+  flex: 0 1 390px;
+}
+
+.discord-presence-block {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 12px 0;
+}
+
+.discord-presence-lyrics,
+.discord-presence-options {
+  border-top: 1px solid var(--set-line);
+}
+
+.discord-presence-options {
+  padding-top: 2px;
+}
+
+.discord-presence-options .setting-row:first-child {
+  border-top: 0;
+}
+
+.settings-body .discord-presence-option-row {
+  min-height: 34px;
+  padding: 0;
+}
+
+.settings-body .discord-presence-option-row strong {
+  font-weight: 600;
+}
+
+.discord-presence-preview,
+.discord-presence-lyric-preview {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 9px 13px;
+  border: 1px solid var(--set-line);
+  border-radius: 11px;
+  background: var(--set-ctl);
+  color: var(--text-muted);
+  font-size: calc(11.5px * var(--interface-text-scale, 1));
+  line-height: 1.4;
+  overflow: hidden;
+}
+
+.discord-presence-preview strong {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.discord-presence-verb {
+  flex: none;
+}
+
+.discord-presence-lyric-preview svg {
+  flex: none;
+  opacity: 0.7;
+}
+
+.discord-presence-lyric-preview span {
+  min-width: 0;
+  overflow: hidden;
+  font-style: italic;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.discord-presence-lyric-preview.has-text span {
+  color: var(--text);
+  font-style: normal;
+}
+
+.settings-body .discord-presence-note {
+  margin-top: 10px;
+}
+
+.settings-body .discord-presence-developer {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--set-line);
+}
+
+@media (max-width: 720px) {
+  .discord-presence-split {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 9px;
+  }
+
+  .discord-presence-split .discord-presence-segment {
+    flex: 1 1 auto;
+  }
+}
