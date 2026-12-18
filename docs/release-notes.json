@@ -1048,6 +1048,27 @@
           "Fixed the liked shelf disappearing after a like: the list no longer vanishes while refreshing, and new likes are applied immediately."
         ]
       }
+    },
+    {
+      "version": "1.0.2",
+      "ru": {
+        "title": "Защищённое воспроизведение в одном окне",
+        "changes": [
+          "Защищённые треки (Go+ и DRM) теперь воспроизводятся в одном окне: служебное окно больше не появляется на экране.",
+          "Убрано кратковременное затемнение экрана при запуске защищённого трека.",
+          "Фон приложения окрашивается в цвета обложки текущего трека; галочка «Цвета обложки» находится в Настройки → Оформление и отключается при выбранном пользовательском фоне.",
+          "Исправлено исчезновение полки любимых треков после лайка: список больше не пропадает на время обновления, а новые лайки применяются сразу."
+        ]
+      },
+      "en": {
+        "title": "Protected playback in a single window",
+        "changes": [
+          "Protected tracks (Go+ and DRM) now play in a single window: the helper window no longer appears on screen.",
+          "Removed the brief screen blanking when a protected track starts.",
+          "The app background now takes colours from the current track cover; the Cover colours toggle is in Settings → Appearance and turns off when a custom wallpaper is selected.",
+          "Fixed the liked shelf disappearing after a like: the list no longer vanishes while refreshing, and new likes are applied immediately."
+        ]
+      }
     }
   ]
 }

@@ -3882,13 +3882,13 @@ pub fn run() {
             {
                 let playback_url = tauri::WebviewUrl::App(std::path::PathBuf::from("playback.html"));
                 let mut builder = tauri::WebviewWindowBuilder::new(app, "playback", playback_url)
-                    .title("Veirune playback")
-                    .position(-32000.0, -32000.0)
-                    .visible(true)
+                    .title("Veirune Playback")
+                    .visible(false)
                     .shadow(false)
                     .decorations(false)
                     .skip_taskbar(true)
                     .focused(false)
+                    .focusable(false)
                     .resizable(false)
                     .inner_size(320.0, 240.0);
                 #[cfg(windows)]
@@ -3896,7 +3896,7 @@ pub fn run() {
                     let data_dir = app.path().app_local_data_dir()?.join("playback-webview");
                     std::fs::create_dir_all(&data_dir)?;
                     builder = builder
-                        .additional_browser_args("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion,IntensiveWakeUpThrottling --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --autoplay-policy=no-user-gesture-required")
+                        .additional_browser_args("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion,IntensiveWakeUpThrottling --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --disable-background-media-suspend --autoplay-policy=no-user-gesture-required")
                         .data_directory(data_dir);
                 }
                 if let Err(error) = builder.build() {
