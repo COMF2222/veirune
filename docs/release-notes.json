@@ -1088,6 +1088,25 @@
           "The settings page now shows the Discord connection state. The integration also works in local and Linux builds."
         ]
       }
+    },
+    {
+      "version": "1.0.4",
+      "ru": {
+        "title": "Исправлено отображение статуса в Discord",
+        "changes": [
+          "Исправлено отображение статуса в Discord: убрано лишнее поле активности, из-за которого Discord мог отклонять статус.",
+          "Приложение теперь проверяет ответ Discord на каждый статус и автоматически упрощает активность, если Discord отклоняет отдельные поля.",
+          "Ошибки Discord теперь видны в настройках интеграции, а при подключении показывается подсказка про разрешение активности в Discord."
+        ]
+      },
+      "en": {
+        "title": "Fixed Discord status display",
+        "changes": [
+          "Fixed Discord status display: removed an extra activity field that could make Discord reject the presence.",
+          "The app now checks Discord's reply to every status update and automatically simplifies the activity if Discord rejects optional fields.",
+          "Discord errors are now shown in the integration settings, and a reminder about Discord activity privacy is displayed when connected."
+        ]
+      }
     }
   ]
 }

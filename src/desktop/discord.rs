@@ -1,5 +1,6 @@
 //! Non-blocking Discord Rich Presence worker.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -10,6 +11,7 @@ use discord_rich_presence::{
     activity::{Activity, ActivityType, Assets, Button, StatusDisplayType, Timestamps},
 };
 use serde::Serialize;
+use serde_json::{Value, json};
 
 use crate::config::{DiscordDisplay, DiscordStatusLine};
 
@@ -218,17 +220,155 @@ fn now_ms() -> i64 {
         .min(i64::MAX as u128) as i64
 }
 
+enum RpcError {
+    Rejected(String),
+    Connection(String),
+}
+
+impl RpcError {
+    fn message(self) -> String {
+        match self {
+            Self::Rejected(message) | Self::Connection(message) => message,
+        }
+    }
+}
+
+static NONCE: AtomicU64 = AtomicU64::new(1);
+
+fn connect_with_handshake(client: &mut DiscordIpcClient, client_id: &str) -> Result<(), String> {
+    client.connect_ipc().map_err(|error| error.to_string())?;
+    client
+        .send(json!({"v": 1, "client_id": client_id}), 0)
+        .map_err(|error| error.to_string())?;
+    let (opcode, response) = client.recv().map_err(|error| error.to_string())?;
+    if opcode == 1 && response.get("evt").and_then(Value::as_str) == Some("READY") {
+        return Ok(());
+    }
+    let message = response
+        .pointer("/data/message")
+        .and_then(Value::as_str)
+        .unwrap_or("Discord rejected the handshake");
+    let code = response
+        .pointer("/data/code")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    Err(format!("{message} ({code})"))
+}
+
+fn rpc_command(client: &mut DiscordIpcClient, mut payload: Value) -> Result<(), RpcError> {
+    let nonce = format!(
+        "veirune-{}-{}",
+        std::process::id(),
+        NONCE.fetch_add(1, Ordering::Relaxed)
+    );
+    payload["nonce"] = Value::String(nonce.clone());
+    client
+        .send(payload, 1)
+        .map_err(|error| RpcError::Connection(error.to_string()))?;
+    for _ in 0..8 {
+        let (opcode, response) = client
+            .recv()
+            .map_err(|error| RpcError::Connection(error.to_string()))?;
+        if opcode == 2 {
+            return Err(RpcError::Connection("Discord closed the IPC connection".into()));
+        }
+        if response.get("nonce").and_then(Value::as_str) != Some(nonce.as_str()) {
+            continue;
+        }
+        if response.get("evt").and_then(Value::as_str) == Some("ERROR") {
+            let message = response
+                .pointer("/data/message")
+                .and_then(Value::as_str)
+                .unwrap_or("Discord rejected the activity");
+            let code = response
+                .pointer("/data/code")
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
+            return Err(RpcError::Rejected(format!("{message} ({code})")));
+        }
+        return Ok(());
+    }
+    Err(RpcError::Rejected(
+        "Discord did not acknowledge the activity".into(),
+    ))
+}
+
+fn activity_variants(mut activity: Value) -> Vec<Value> {
+    let mut variants = vec![activity.clone()];
+    for field in ["status_display_type", "buttons", "assets", "timestamps", "name"] {
+        if activity.get(field).is_some() {
+            let mut candidate = activity.clone();
+            if let Some(object) = candidate.as_object_mut() {
+                object.remove(field);
+            }
+            variants.push(candidate);
+        }
+    }
+    if let Some(object) = activity.as_object_mut() {
+        object.remove("status_display_type");
+        object.remove("buttons");
+        object.remove("assets");
+        object.remove("timestamps");
+        object.remove("name");
+    }
+    if activity.get("details").is_none() && activity.get("state").is_none() {
+        let mut named = activity.clone();
+        if let Some(object) = named.as_object_mut() {
+            object.insert("details".into(), Value::String("Veirune".into()));
+        }
+        variants.push(named);
+    }
+    variants.push(activity);
+    let mut unique = Vec::new();
+    for variant in variants {
+        if !unique.contains(&variant) {
+            unique.push(variant);
+        }
+    }
+    unique
+}
+
 fn apply_latest(
     client: &mut DiscordIpcClient,
     config: &Config,
     latest: Option<&NowPlaying>,
     now_ms: i64,
-) -> Result<(), String> {
-    match latest.and_then(|track| activity_for(track, now_ms, config)) {
-        Some(activity) => client.set_activity(activity),
-        None => client.clear_activity(),
+) -> Result<(), RpcError> {
+    let Some(activity) = latest.and_then(|track| activity_for(track, now_ms, config)) else {
+        return rpc_command(
+            client,
+            json!({
+                "cmd": "SET_ACTIVITY",
+                "args": {"pid": std::process::id(), "activity": Value::Null}
+            }),
+        );
+    };
+    let activity = serde_json::to_value(activity)
+        .map_err(|error| RpcError::Connection(error.to_string()))?;
+    let variants = activity_variants(activity);
+    let mut previous_error = None;
+    for variant in variants {
+        let result = rpc_command(
+            client,
+            json!({
+                "cmd": "SET_ACTIVITY",
+                "args": {"pid": std::process::id(), "activity": variant}
+            }),
+        );
+        match result {
+            Ok(()) => {
+                if let Some(error) = previous_error {
+                    log::warn!("Discord Rich Presence used a reduced activity after: {error}");
+                }
+                return Ok(());
+            }
+            Err(RpcError::Rejected(error)) => previous_error = Some(error),
+            Err(error) => return Err(error),
+        }
     }
-    .map_err(|error| error.to_string())
+    Err(RpcError::Rejected(
+        previous_error.unwrap_or_else(|| "Discord rejected the activity".into()),
+    ))
 }
 
 fn try_apply(state: &mut WorkerState) {
@@ -243,11 +383,15 @@ fn try_apply(state: &mut WorkerState) {
     };
     match result {
         Ok(()) => publish(state, true, true, None),
-        Err(error) => {
+        Err(RpcError::Connection(error)) => {
             log::warn!("Discord Rich Presence update failed: {error}");
             close(&mut state.client);
             publish(state, true, false, Some(error));
             schedule_retry(state);
+        }
+        Err(RpcError::Rejected(error)) => {
+            log::warn!("Discord rejected Rich Presence activity: {error}");
+            publish(state, true, true, Some(error));
         }
     }
 }
@@ -260,19 +404,25 @@ fn reconnect(state: &mut WorkerState) {
         return;
     };
     let mut next = DiscordIpcClient::new(client_id);
-    let result = next
-        .connect()
-        .map_err(|error| error.to_string())
-        .and_then(|()| apply_latest(&mut next, &config, state.latest.as_ref(), now_ms()));
-    match result {
-        Ok(()) => {
-            state.client = Some(next);
-            state.retry_delay = RETRY_INITIAL;
-            publish(state, true, true, None);
+    if let Err(error) = connect_with_handshake(&mut next, client_id) {
+        log::warn!("Discord Rich Presence connection failed: {error}");
+        let _ = next.close();
+        publish(state, true, false, Some(error));
+        schedule_retry(state);
+        return;
+    }
+    let applied = apply_latest(&mut next, &config, state.latest.as_ref(), now_ms());
+    state.client = Some(next);
+    state.retry_delay = RETRY_INITIAL;
+    match applied {
+        Ok(()) => publish(state, true, true, None),
+        Err(RpcError::Rejected(error)) => {
+            log::warn!("Discord rejected Rich Presence activity: {error}");
+            publish(state, true, true, Some(error));
         }
-        Err(error) => {
-            log::warn!("Discord Rich Presence connection failed: {error}");
-            let _ = next.close();
+        Err(RpcError::Connection(error)) => {
+            log::warn!("Discord Rich Presence update failed: {error}");
+            close(&mut state.client);
             publish(state, true, false, Some(error));
             schedule_retry(state);
         }
@@ -309,9 +459,7 @@ fn activity_for(track: &NowPlaying, now_ms: i64, config: &Config) -> Option<Acti
     } else {
         None
     };
-    let mut activity = Activity::new()
-        .name("Veirune")
-        .activity_type(ActivityType::Listening);
+    let mut activity = Activity::new().activity_type(ActivityType::Listening);
 
     if config.display == DiscordDisplay::Activity {
         return Some(activity.status_display_type(StatusDisplayType::Name));

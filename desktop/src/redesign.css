@@ -5337,6 +5337,21 @@ html[data-quality="eco"] .v-cover-colors {
   background: color-mix(in srgb, var(--text-muted) 55%, transparent);
 }
 
+.discord-presence-error {
+  margin: 8px 0 0;
+  color: #ff8f85;
+  font-size: calc(11px * var(--interface-text-scale, 1));
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.discord-presence-hint {
+  margin: 8px 0 0;
+  color: var(--text-muted);
+  font-size: calc(10.5px * var(--interface-text-scale, 1));
+  line-height: 1.4;
+}
+
 .discord-presence-dot.online {
   background: #37d792;
   box-shadow: 0 0 0 3px color-mix(in srgb, #37d792 18%, transparent);

@@ -86,8 +86,10 @@ export function DiscordPresenceSettings({ settings, update, showDeveloperSetting
     <div className={`discord-presence-connection is-${connectionState}`} role="status">
       <span className={`discord-presence-dot ${connectionState}`} />
       <span>{connectionLabel}</span>
-      <span className="discord-presence-info" title={t('Discord должен быть запущен на этом компьютере.', 'Discord must be running on this computer.')}><Info size={14} /></span>
+      <span className="discord-presence-info" title={t('Discord должен быть запущен, а в его настройках «Конфиденциальность активности» должно быть разрешено показывать текущую активность.', 'Discord must be running and its Activity Privacy settings must allow displaying your current activity.')}><Info size={14} /></span>
     </div>
+    {enabled && configured && status?.error && <p className="discord-presence-error" role="alert">Discord: {status.error}</p>}
+    {enabled && configured && connected && !status?.error && <p className="discord-presence-hint">{t('Если статус не виден в Discord, включите показ активности в Настройках Discord → Конфиденциальность активности.', 'If the status is not visible in Discord, allow activity sharing in Discord Settings → Activity Privacy.')}</p>}
 
     <div className={`discord-presence-body ${!enabled ? 'is-paused' : ''}`}>
       <div className="discord-presence-split">
