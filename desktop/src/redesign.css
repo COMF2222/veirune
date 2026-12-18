@@ -5167,3 +5167,100 @@ html[data-theme="light"] .settings-body .performance-options button {
 .settings-body .theme-preset-custom p {
   margin: 0;
 }
+
+/* Cover-colour ambient app background. */
+@property --cover-a {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: transparent;
+}
+
+@property --cover-b {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: transparent;
+}
+
+@property --cover-c {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: transparent;
+}
+
+.v-cover-colors {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background:
+    radial-gradient(78% 66% at 4% 2%, color-mix(in srgb, var(--cover-a) 27%, transparent), transparent 72%),
+    radial-gradient(64% 58% at 98% 8%, color-mix(in srgb, var(--cover-b) 22%, transparent), transparent 70%),
+    radial-gradient(92% 66% at 52% 106%, color-mix(in srgb, var(--cover-c) 18%, transparent), transparent 72%),
+    linear-gradient(180deg, color-mix(in srgb, var(--cover-a) 7%, transparent), color-mix(in srgb, var(--cover-b) 5%, transparent));
+  transition:
+    --cover-a 1.3s cubic-bezier(0.22, 1, 0.36, 1),
+    --cover-b 1.3s cubic-bezier(0.22, 1, 0.36, 1),
+    --cover-c 1.3s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.app-shell.v-shell.has-cover-colors {
+  position: relative;
+  isolation: isolate;
+}
+
+.app-shell.v-shell.has-cover-colors > .main,
+.app-shell.v-shell.has-cover-colors > .sidebar.v-sidebar,
+.app-shell.v-shell.has-cover-colors > .lyrics-panel {
+  position: relative;
+  z-index: 1;
+}
+
+.app-shell.v-shell.has-cover-colors > .v-cover-colors {
+  z-index: 0;
+}
+
+.app-shell.v-shell.has-cover-colors .main,
+.app-shell.v-shell.has-cover-colors .scroll-area {
+  background: transparent;
+}
+
+.app-shell.v-shell.has-cover-colors .sidebar.v-sidebar {
+  background: color-mix(in srgb, var(--surface-nav, #111319) 80%, transparent);
+  backdrop-filter: blur(20px);
+}
+
+.app-shell.v-shell.has-cover-colors .topbar.v-topbar {
+  background: color-mix(in srgb, var(--surface-nav, #111319) 78%, transparent);
+  backdrop-filter: blur(20px);
+}
+
+.app-shell.v-shell.has-cover-colors .v-home-aura {
+  opacity: 0.22;
+}
+
+html[data-theme="light"] .app-shell.v-shell.has-cover-colors .sidebar.v-sidebar {
+  background: rgba(248, 249, 251, 0.82);
+}
+
+html[data-theme="light"] .app-shell.v-shell.has-cover-colors .topbar.v-topbar {
+  background: rgba(249, 249, 251, 0.8);
+}
+
+html[data-theme="light"] .v-cover-colors {
+  background:
+    radial-gradient(78% 66% at 4% 2%, color-mix(in srgb, var(--cover-a) 16%, transparent), transparent 72%),
+    radial-gradient(64% 58% at 98% 8%, color-mix(in srgb, var(--cover-b) 13%, transparent), transparent 70%),
+    radial-gradient(92% 66% at 52% 106%, color-mix(in srgb, var(--cover-c) 11%, transparent), transparent 72%),
+    linear-gradient(180deg, color-mix(in srgb, var(--cover-a) 5%, transparent), color-mix(in srgb, var(--cover-b) 3%, transparent));
+}
+
+html[data-quality="eco"] .v-cover-colors {
+  transition-duration: 0.01ms;
+}
+
+.settings-body .settings-cover-colors-row {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--set-line);
+}

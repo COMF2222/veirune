@@ -12,7 +12,7 @@ pub const PORTABLE: &[&str] = &[
     "theme", "language", "music_taste", "theme_presets", "quick_access", "accent_rgb", "panel_rgb",
     "panel_opacity", "panel_blur", "heading_opacity", "text_rgb", "muted_text_rgb", "interface_text_scale",
     "interface_scale", "background_opacity", "background_dim", "background_blur", "background_overlay",
-    "lyrics_scale", "lyrics_blur_past", "lyrics_auto_scroll", "compact_rows", "show_track_numbers",
+    "cover_colors", "lyrics_scale", "lyrics_blur_past", "lyrics_auto_scroll", "compact_rows", "show_track_numbers",
     "reduced_motion", "autoplay", "normalization", "crossfade_ms", "gapless",
 ];
 

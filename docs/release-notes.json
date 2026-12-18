@@ -1029,6 +1029,25 @@
           "Added convenient context actions, clickable artist names in the shelf and rails, and more polished artwork and responsive layouts."
         ]
       }
+    },
+    {
+      "version": "1.0.1",
+      "ru": {
+        "title": "Цвета обложки и стабильная полка лайков",
+        "changes": [
+          "Фон приложения теперь окрашивается в цвета обложки текущего трека.",
+          "В Настройки → Оформление добавлена галочка «Цвета обложки»: она включена по умолчанию и автоматически отключается при выбранном пользовательском фоне.",
+          "Исправлено исчезновение полки любимых треков после лайка: список больше не пропадает на время обновления, а новые лайки применяются сразу."
+        ]
+      },
+      "en": {
+        "title": "Cover colours and a stable liked shelf",
+        "changes": [
+          "The app background now takes colours from the current track cover.",
+          "Added a Cover colours toggle in Settings → Appearance: it is enabled by default and automatically disabled when a custom wallpaper is selected.",
+          "Fixed the liked shelf disappearing after a like: the list no longer vanishes while refreshing, and new likes are applied immediately."
+        ]
+      }
     }
   ]
 }

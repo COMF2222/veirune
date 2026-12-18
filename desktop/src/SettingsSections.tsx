@@ -97,6 +97,13 @@ export function SettingsSections({ section, settings, update, showDeveloperSetti
           <ColorPicker value={pickedColor} label={t('Акцент', 'Accent')} english={settings.language === 'English'} onChange={value => { setAccentDraft(value); document.documentElement.style.setProperty('--accent', value) }} onCommit={commitAccent} />
         </div>
       </div>
+      <label className="setting-row settings-cover-colors-row">
+        <span>
+          <strong>{t('Цвета обложки', 'Cover colours')}</strong>
+          <small>{settings.background_image ? t('Недоступно при пользовательском фоне', 'Unavailable with a custom background') : t('Окрашивать фон приложения в цвета обложки текущего трека', 'Tint the app background with colours from the current track cover')}</small>
+        </span>
+        <input type="checkbox" checked={settings.cover_colors !== false && !settings.background_image} disabled={!!settings.background_image} onChange={event => void update('cover_colors', event.target.checked)} />
+      </label>
     </div>
     <ThemePresets settings={settings} />
     <details className="settings-more">

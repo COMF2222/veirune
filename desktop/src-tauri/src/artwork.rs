@@ -104,6 +104,102 @@ impl ArtworkCache {
         .await
         .map_err(|error| error.to_string())
     }
+
+    /// Return up to three representative colours from a cached cover image.
+    /// The caller can use them for an ambient app-wide background tint.
+    pub async fn palette(
+        &self,
+        raw: String,
+        relay: Option<(String, String)>,
+    ) -> Result<Vec<[u8; 3]>, String> {
+        let source = self.image_source(raw, relay).await?;
+        tokio::task::spawn_blocking(move || -> Result<Vec<[u8; 3]>, String> {
+            let bytes = if let Some(encoded) = source.strip_prefix("data:") {
+                let (_, data) = encoded.split_once(',').ok_or("Invalid image data")?;
+                base64::engine::general_purpose::STANDARD
+                    .decode(data)
+                    .map_err(|_| "Invalid image data")?
+            } else {
+                std::fs::read(&source).map_err(|_| "Could not read artwork")?
+            };
+            Ok(extract_palette(&bytes))
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+}
+
+pub fn extract_palette(bytes: &[u8]) -> Vec<[u8; 3]> {
+    let Ok(image) = image::load_from_memory(bytes) else {
+        return Vec::new();
+    };
+    let sample = image.thumbnail_exact(48, 48).to_rgb8();
+    let mut bins = vec![(0.0f64, [0.0f64; 3]); 4096];
+    let mut fallback = [0.0f64; 3];
+    let mut fallback_weight = 0.0;
+    for pixel in sample.pixels() {
+        let [r, g, b] = pixel.0;
+        let max = r.max(g).max(b) as f64 / 255.0;
+        let min = r.min(g).min(b) as f64 / 255.0;
+        let lum = (0.2126 * r as f64 + 0.7152 * g as f64 + 0.0722 * b as f64) / 255.0;
+        let weight = if !(0.03..=0.97).contains(&lum) {
+            0.08
+        } else {
+            let saturation = if max > 0.0 { (max - min) / max } else { 0.0 };
+            (0.5 + saturation * 2.2 + (1.0 - (lum - 0.5).abs() * 1.6).max(0.0) * 0.7).max(0.1)
+        };
+        fallback[0] += r as f64 * weight;
+        fallback[1] += g as f64 * weight;
+        fallback[2] += b as f64 * weight;
+        fallback_weight += weight;
+        let index = ((r >> 4) as usize) << 8 | ((g >> 4) as usize) << 4 | (b >> 4) as usize;
+        bins[index].0 += weight;
+        bins[index].1[0] += r as f64 * weight;
+        bins[index].1[1] += g as f64 * weight;
+        bins[index].1[2] += b as f64 * weight;
+    }
+    let mut entries: Vec<([u8; 3], f64)> = bins
+        .into_iter()
+        .filter(|(weight, _)| *weight > 0.0)
+        .map(|(weight, sum)| {
+            (
+                [
+                    (sum[0] / weight).round().clamp(0.0, 255.0) as u8,
+                    (sum[1] / weight).round().clamp(0.0, 255.0) as u8,
+                    (sum[2] / weight).round().clamp(0.0, 255.0) as u8,
+                ],
+                weight,
+            )
+        })
+        .collect();
+    entries.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    let mut palette: Vec<[u8; 3]> = Vec::new();
+    for (color, _) in entries {
+        if palette
+            .iter()
+            .all(|existing| palette_distance(*existing, color) >= 48 * 48)
+        {
+            palette.push(color);
+            if palette.len() == 3 {
+                break;
+            }
+        }
+    }
+    if palette.is_empty() && fallback_weight > 0.0 {
+        palette.push([
+            (fallback[0] / fallback_weight).round().clamp(0.0, 255.0) as u8,
+            (fallback[1] / fallback_weight).round().clamp(0.0, 255.0) as u8,
+            (fallback[2] / fallback_weight).round().clamp(0.0, 255.0) as u8,
+        ]);
+    }
+    palette
+}
+
+fn palette_distance(a: [u8; 3], b: [u8; 3]) -> i32 {
+    let dr = a[0] as i32 - b[0] as i32;
+    let dg = a[1] as i32 - b[1] as i32;
+    let db = a[2] as i32 - b[2] as i32;
+    dr * dr + dg * dg + db * db
 }
 
 fn cached_image(path: &Path) -> bool {
@@ -228,6 +324,26 @@ mod tests {
         assert!(
             tauri::utils::mime_type::MimeType::parse(&bytes, &source).starts_with("image/jpeg")
         );
+    }
+
+    #[test]
+    fn palette_extracts_distinct_colours_and_ignores_broken_images() {
+        let mut image = image::RgbImage::new(32, 32);
+        for (x, _, pixel) in image.enumerate_pixels_mut() {
+            *pixel = image::Rgb(if x < 16 { [220, 40, 40] } else { [40, 80, 220] });
+        }
+        let mut bytes = Vec::new();
+        image::DynamicImage::ImageRgb8(image)
+            .write_to(
+                &mut std::io::Cursor::new(&mut bytes),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+        let palette = extract_palette(&bytes);
+        assert!(palette.len() >= 2);
+        assert!(palette.iter().any(|color| color[0] > 180 && color[2] < 80));
+        assert!(palette.iter().any(|color| color[2] > 180 && color[0] < 80));
+        assert!(extract_palette(b"not an image").is_empty());
     }
 
     #[test]

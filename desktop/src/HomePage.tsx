@@ -24,7 +24,7 @@ import { useApp } from './store'
 import { useSuperlikes } from './superlikes'
 import {
   artist, artworkForSize, duration, soundcloudImageAt,
-  type Playlist,
+  type Data, type Playlist,
   type Settings, type Track, type User,
 } from './types'
 
@@ -76,6 +76,7 @@ export function HomePage({
     queryKey: ['tracks', 'likes', undefined, undefined],
     queryFn: () => api.tracks('likes'),
     staleTime: 60_000,
+    refetchInterval: result => result.state.data?.status === 'loading' ? 450 : false,
   })
   const { data: discover } = useQuery({
     queryKey: ['tracks', 'discover', undefined, undefined],
@@ -131,6 +132,8 @@ export function HomePage({
     return saved === 'ru' || saved === 'en' || saved === 'other' ? saved : 'all'
   })
   const lastAudibleVolume = useRef(0.8)
+  const lastReadyLikes = useRef<Track[]>([])
+  const likesLoaded = useRef(false)
 
   const [waveBusy, setWaveBusy] = useState(false)
   const [waveError, setWaveError] = useState('')
@@ -146,11 +149,18 @@ export function HomePage({
     if (player?.volume && player.volume > 0) lastAudibleVolume.current = player.volume
   }, [player?.volume])
 
-  const likedTracks = likes?.status === 'ready' ? likes.data : []
+  useEffect(() => {
+    if (likes?.status !== 'ready') return
+    lastReadyLikes.current = likes.data
+    likesLoaded.current = true
+  }, [likes])
+
+  const likedTracks = likes?.status === 'ready' ? likes.data : lastReadyLikes.current
   const likedIdSet = useMemo(
-    () => new Set(likedTracks.length ? likedTracks.map(item => item.id) : settings?.liked_ids || []),
-    [likedTracks, settings?.liked_ids],
+    () => new Set(likedTracks.length || likesLoaded.current ? likedTracks.map(item => item.id) : settings?.liked_ids || []),
+    [likedTracks, likes?.status, settings?.liked_ids],
   )
+  const likedLoading = likes?.status === 'loading' || (!likes && !likesLoaded.current)
   const discoverTracks = discover?.status === 'ready' ? discover.data : []
   const followedIds = useMemo(
     () => following?.status === 'ready' && following.data.length ? new Set(following.data.map(user => user.id)) : null,
@@ -348,11 +358,21 @@ export function HomePage({
     }
   }
 
+  const applyLikedLocally = (track: Track, liked: boolean) => {
+    const next = liked
+      ? [track, ...lastReadyLikes.current.filter(item => item.id !== track.id)]
+      : lastReadyLikes.current.filter(item => item.id !== track.id)
+    lastReadyLikes.current = next
+    likesLoaded.current = true
+    queryClient.setQueryData<Data<Track[]>>(['tracks', 'likes', undefined, undefined], () => ({ status: 'ready', data: next }))
+  }
+
   const toggleLikeCurrent = async () => {
     if (!currentTrack) return
     const liked = !likedIdSet.has(currentTrack.id)
     try {
       await api.setLiked(currentTrack.id, liked)
+      applyLikedLocally(currentTrack, liked)
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['settings'] }),
         queryClient.invalidateQueries({ queryKey: ['tracks', 'likes'] }),
@@ -368,6 +388,7 @@ export function HomePage({
     if (added && !likedIdSet.has(currentTrack.id)) {
       try {
         await api.setLiked(currentTrack.id, true)
+        applyLikedLocally(currentTrack, true)
         await Promise.all([
           queryClient.invalidateQueries({ queryKey: ['settings'] }),
           queryClient.invalidateQueries({ queryKey: ['tracks', 'likes'] }),
@@ -962,6 +983,7 @@ export function HomePage({
           historyTracks={historyTracks}
           likedIdSet={likedIdSet}
           superlikedIdSet={new Set(superlikes.map(s => s.track.id))}
+          likedLoading={likedLoading}
         />
       </section>
 
@@ -981,6 +1003,7 @@ function ShelfStrip({
   historyTracks,
   likedIdSet,
   superlikedIdSet,
+  likedLoading,
 }: {
   tab: ShelfTab
   english: boolean
@@ -993,6 +1016,7 @@ function ShelfStrip({
   historyTracks: Track[]
   likedIdSet: Set<number>
   superlikedIdSet: Set<number>
+  likedLoading: boolean
 }) {
   const t = (ru: string, en: string) => (english ? en : ru)
   const queryClient = useQueryClient()
@@ -1058,6 +1082,7 @@ function ShelfStrip({
   }
 
   if (tab === 'liked') {
+    if (likedLoading && !likedTracks.length) return <p className="v-shelf-empty"><LoaderCircle size={15} className="spin" /> {t('Загружаем любимые треки…', 'Loading liked tracks…')}</p>
     return renderTrackStrip(likedTracks, t('Лайкнутых треков пока нет', 'No liked tracks yet'))
   }
   if (tab === 'superliked') {

@@ -108,9 +108,13 @@ pub struct Settings {
     /// Blur radius applied to the wallpaper before it reaches the renderer.
     #[serde(default = "default_background_blur")]
     pub background_blur: u8,
-    /// Opacity of the reading layer above a custom wallpaper, 0–1.
+    /// Opacity of the reading layer above a custom wallpaper, 0-1.
     #[serde(default = "default_background_overlay")]
     pub background_overlay: f32,
+    /// Tint app backgrounds with colours extracted from the current cover art.
+    /// Defaults on; ignored while a custom wallpaper is selected.
+    #[serde(default = "default_true")]
+    pub cover_colors: bool,
     /// Relative size of lyrics in the regular right panel and full-screen view.
     #[serde(default = "default_lyrics_scale")]
     pub lyrics_scale: f32,
@@ -318,6 +322,7 @@ impl Default for Settings {
             background_dim: default_background_dim(),
             background_blur: default_background_blur(),
             background_overlay: default_background_overlay(),
+            cover_colors: true,
             lyrics_scale: default_lyrics_scale(),
             lyrics_blur_past: true,
             lyrics_auto_scroll: true,

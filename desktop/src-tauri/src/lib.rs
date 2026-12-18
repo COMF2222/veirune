@@ -1158,6 +1158,19 @@ async fn image_data(state: tauri::State<'_, AppState>, url: String) -> Result<St
 }
 
 #[tauri::command]
+async fn image_palette(
+    state: tauri::State<'_, AppState>,
+    url: String,
+) -> Result<Vec<[u8; 3]>, String> {
+    let relay = state
+        .client
+        .relay_credentials()
+        .await
+        .map_err(|error| error.to_string())?;
+    state.image_cache.palette(url, relay).await
+}
+
+#[tauri::command]
 async fn save_artwork(
     state: tauri::State<'_, AppState>,
     url: String,
@@ -3014,6 +3027,9 @@ fn set_setting(
         "background_overlay" => {
             settings.background_overlay = (value.as_f64().ok_or("Expected a number")? as f32).clamp(0.0, 1.0)
         }
+        "cover_colors" => {
+            settings.cover_colors = value.as_bool().ok_or("Expected true or false")?
+        }
         "lyrics_scale" => {
             settings.lyrics_scale = (value.as_f64().ok_or("Expected a number")? as f32).clamp(0.8, 1.5)
         }
@@ -4066,6 +4082,7 @@ pub fn run() {
             web_playback_state,
             web_playback_report,
             image_data,
+            image_palette,
             save_artwork,
             waveform_samples,
             offline_tracks,

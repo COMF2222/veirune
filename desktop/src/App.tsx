@@ -13,6 +13,7 @@ import {
 import { api } from './api'
 import { useAppIcon } from './AppIconPicker'
 import { HomePage } from './HomePage'
+import { CoverColorsLayer } from './CoverColorsLayer'
 import { MomentsPage } from './MomentsPage'
 import { TrackActionMenu, TrackContextMenuHost, openTrackContextMenu } from './TrackMenu'
 import { VolumeControl } from './VolumeControl'
@@ -784,6 +785,7 @@ function SettingsPage() {
     { id: 'general', label: 'Музыкальный вкус', en: 'Musical taste', heading: 'Музыкальный вкус', terms: 'жанры предпочтения discovery diversity taste genres' },
     { id: 'general', label: 'Данные аккаунта и резервная копия', en: 'Account data & backup', heading: 'Данные аккаунта и резервная копия', terms: 'синхронизация сервер папки настройки экспорт импорт json sync server folders settings export import' },
     { id: 'appearance', label: 'Тема и акцент', en: 'Theme and accent', heading: 'Тема' },
+    { id: 'appearance', label: 'Цвета обложки', en: 'Cover colours', heading: 'Тема', terms: 'фон обложка цвет cover colours background' },
     { id: 'appearance', label: 'Текст и размеры интерфейса', en: 'Interface text and size', heading: 'Текст и размеры интерфейса', terms: 'шрифт цвет масштаб размер кнопки font scale size colour color' },
     { id: 'appearance', label: 'Подложки', en: 'Surfaces', heading: 'Подложки', terms: 'прозрачность цвет размытие панели сайдбар opacity blur panels sidebar' },
     { id: 'appearance', label: 'Текст песен', en: 'Lyrics', heading: 'Текст песен' },
@@ -1424,8 +1426,9 @@ export default function App() {
   }
 
   const showLyricsPanel = lyricsOpen && !settings?.winamp_window && !hidePlayerBar
+  const coverColorsActive = !!settings && settings.cover_colors !== false && !settings.background_image && !settings.winamp_window
 
-  return <MemoryProfile.Provider value={settings?.memory_profile || 'Balanced'}><div className={`app-shell v-shell ${hidePlayerBar ? 'no-bottom-bar' : ''} ${queueOpen ? 'queue-open' : ''} ${wallpaperOnly ? 'wallpaper-only' : ''} ${sidebarCollapsed ? 'sidebar-collapsed' : ''} ${sidebarHidden ? 'sidebar-hidden' : ''} ${showLyricsPanel ? 'lyrics-open' : ''} ${wallpaperUrl ? 'has-wallpaper' : ''} ${animatedWallpaper ? 'animated-wallpaper' : ''} ${settings?.winamp_window ? 'mini-player' : ''}`} style={wallpaperUrl && settings ? { '--wallpaper-dim': settings.background_dim, '--wallpaper-opacity': settings.background_opacity, '--wallpaper-blur': `${settings.background_blur}px`, '--wallpaper-overlay': settings.background_overlay, '--wallpaper-panel-opacity': Math.min(.97, .18 + settings.background_overlay * .98) } as React.CSSProperties : undefined}>{wallpaperUrl && <Wallpaper url={wallpaperUrl} blur={settings?.memory_profile === 'Eco' ? 0 : settings?.background_blur} />}<button ref={wallpaperRestore} className="wallpaper-restore" hidden={!wallpaperOnly} aria-label={english ? 'Show interface' : 'Вернуть интерфейс'} onClick={() => setWallpaperOnly(false)} />
+  return <MemoryProfile.Provider value={settings?.memory_profile || 'Balanced'}><div className={`app-shell v-shell ${hidePlayerBar ? 'no-bottom-bar' : ''} ${queueOpen ? 'queue-open' : ''} ${wallpaperOnly ? 'wallpaper-only' : ''} ${sidebarCollapsed ? 'sidebar-collapsed' : ''} ${sidebarHidden ? 'sidebar-hidden' : ''} ${showLyricsPanel ? 'lyrics-open' : ''} ${wallpaperUrl ? 'has-wallpaper' : ''} ${animatedWallpaper ? 'animated-wallpaper' : ''} ${coverColorsActive ? 'has-cover-colors' : ''} ${settings?.winamp_window ? 'mini-player' : ''}`} style={wallpaperUrl && settings ? { '--wallpaper-dim': settings.background_dim, '--wallpaper-opacity': settings.background_opacity, '--wallpaper-blur': `${settings.background_blur}px`, '--wallpaper-overlay': settings.background_overlay, '--wallpaper-panel-opacity': Math.min(.97, .18 + settings.background_overlay * .98) } as React.CSSProperties : undefined}>{wallpaperUrl && <Wallpaper url={wallpaperUrl} blur={settings?.memory_profile === 'Eco' ? 0 : settings?.background_blur} />}{coverColorsActive && <CoverColorsLayer enabled={coverColorsActive} profile={settings?.memory_profile || 'Balanced'} />}<button ref={wallpaperRestore} className="wallpaper-restore" hidden={!wallpaperOnly} aria-label={english ? 'Show interface' : 'Вернуть интерфейс'} onClick={() => setWallpaperOnly(false)} />
     <header className="topbar v-topbar">
       <div className="v-topbar-left">
         {sidebarHidden && <button className="icon-button sidebar-visibility-toggle" aria-label={english ? 'Show sidebar' : 'Показать сайдбар'} title={english ? 'Show sidebar' : 'Показать сайдбар'} aria-expanded={!sidebarHidden} onClick={() => setSidebarHidden(value => { localStorage.setItem('fastcloud:sidebar-hidden', String(!value)); return !value })}><PanelLeftOpen size={18} /></button>}
