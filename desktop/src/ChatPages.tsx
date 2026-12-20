@@ -2,14 +2,17 @@ import './chat.css'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import * as Dialog from '@radix-ui/react-dialog'
-import { Archive, ArrowLeft, Ban, CheckCheck, ChevronDown, ChevronUp, Flag, Headphones, LoaderCircle, LogOut, MessageCircle, Music2, Pause, Play, Plus, Send, SkipForward, Users, X } from 'lucide-react'
+import { Archive, ArrowLeft, ArrowUp, Ban, CheckCheck, ChevronDown, ChevronUp, Crown, Flag, Headphones, Heart, History, LoaderCircle, Lock, LogOut, MessageCircle, Music2, Pause, Play, Plus, Send, Settings2, SkipForward, Sparkles, Ticket, UserPlus, Users, X } from 'lucide-react'
 import { api } from './api'
 import { useApp } from './store'
 import { useChat } from './chatStore'
-import { chatActivationInterval, chatError, chatTextParts, chatThreadKey, mergeChatMessages, messageNonce, type ChatAttachment, type ChatContacts, type ChatGroup, type ChatInbox, type ChatListenState, type ChatMessage, type ChatPage, type ChatPerson, type ChatThreadKind, type Conversation } from './chatTypes'
+import { chatActivationInterval, chatError, chatTextParts, chatThreadKey, mergeChatMessages, messageNonce, type ChatAttachment, type ChatContacts, type ChatGroup, type ChatInbox, type ChatListenReaction, type ChatListenState, type ChatListenTrack, type ChatMessage, type ChatPage, type ChatPerson, type ChatThreadKind, type Conversation } from './chatTypes'
 import { SoundCloudShareButton } from './ShareButton'
 import { RemoteImage } from './RemoteImage'
 import { artist, type Track } from './types'
+import { ChatMusicDialog, GroupTasteDialog, InviteRoomDialog, JoinInviteDialog, RoomHistoryDialog, RoomManageDialog, SaveRoomDialog, type ChatMusicPick } from './ChatRoomTools'
+import { applyLocalPlayback, applyLocalQueueAdd, applyLocalQueueLike, applyLocalQueueVote, applyLocalReaction, canControlRoom, canManageRoom, clearChatRoomStorage, emptyRoom, loadRoomCache, liveRoomPosition, saveRoomCache, sortRoomQueue } from './chatRoomState'
+import { queueRoomAction, roomQueryOptions } from './chatRoomSync'
 
 const emptyDraft = { text: '', attachment: null, nonce: null }
 
@@ -45,7 +48,9 @@ export function ChatSidebarButton({ english }: { english: boolean }) {
   const previousOwner = useRef(-1)
   useEffect(() => {
     if (previousOwner.current !== session.id) {
+      const changedAccount = previousOwner.current > 0 && previousOwner.current !== session.id
       previousOwner.current = session.id; useChat.getState().reset(session.id)
+      if (changedAccount) clearChatRoomStorage()
       queryClient.removeQueries({ predicate: query => (query.queryKey[0] === 'chat' || query.queryKey[0] === 'chat-reports') && query.queryKey[1] !== session.id })
     }
   }, [session.id, queryClient])
@@ -138,95 +143,256 @@ function MusicCard({ item, english }: { item: ChatAttachment; english: boolean }
   return <div className="chat-music-card"><button className="chat-music-open" onClick={open}>{item.artworkUrl ? <RemoteImage src={item.artworkUrl} pixels={100} alt="" /> : <span className="chat-music-art"><Music2 size={24} /></span>}<span><small>{item.kind === 'track' ? english ? 'TRACK' : 'ТРЕК' : item.album ? english ? 'ALBUM' : 'АЛЬБОМ' : english ? 'PLAYLIST' : 'ПЛЕЙЛИСТ'}</small><strong>{item.title}</strong><small>{item.artist}</small></span></button><button className="icon-button" disabled={busy} aria-label={english ? `Play ${item.title}` : `Слушать ${item.title}`} onClick={() => void play()}>{busy ? <LoaderCircle className="spin" size={18} /> : <Play size={18} />}</button>{error && <p role="alert">{error}</p>}</div>
 }
 
-function GroupListenSection({ groupId, sessionId, english, onOpenPicker }: { groupId: number; sessionId: number; english: boolean; onOpenPicker: () => void }) {
+function GroupListenSection({ groupId, group, sessionId, meId, english }: { groupId: number; group: ChatGroup | null; sessionId: number; meId: number; english: boolean }) {
   const t = (ru: string, en: string) => english ? en : ru
   const queryClient = useQueryClient()
+  const queryKey = ['chat', sessionId, 'listen', groupId] as const
   const [open, setOpen] = useState(false)
   const autoOpened = useRef(false)
-  const [busy, setBusy] = useState(false)
-  const [issue, setIssue] = useState('')
-  const listenGroupId = useChat(state => state.listenGroupId)
-  const ignoredGroupId = useChat(state => state.listenIgnoredGroupId)
-  const listen = useQuery({
-    queryKey: ['chat', sessionId, 'listen', groupId],
-    queryFn: () => api.chat<ChatListenState>('listen_state', { groupId }),
-    enabled: sessionId > 0 && groupId > 0,
-    retry: false,
-    refetchInterval: query => query.state.error ? false : document.visibilityState === 'visible' ? 1500 : false,
-  })
+  const [busy, setBusy] = useState(false), [issue, setIssue] = useState('')
+  const [itemBusy, setItemBusy] = useState<string | null>(null), [comment, setComment] = useState(''), [reactionBusy, setReactionBusy] = useState(false)
+  const [pickerOpen, setPickerOpen] = useState(false), [inviteOpen, setInviteOpen] = useState(false), [manageOpen, setManageOpen] = useState(false), [historyOpen, setHistoryOpen] = useState(false), [tasteOpen, setTasteOpen] = useState(false), [saveOpen, setSaveOpen] = useState(false)
+  const [saveSessionId, setSaveSessionId] = useState<number | undefined>(undefined)
+  const [now, setNow] = useState(() => Date.now()), [seek, setSeek] = useState<number | null>(null)
+  const [trackComments, setTrackComments] = useState<ChatListenReaction[]>([])
+  const listenGroupId = useChat(state => state.listenGroupId), ignoredGroupId = useChat(state => state.listenIgnoredGroupId), offline = useChat(state => state.listenOffline)
+  const listen = useQuery({ ...roomQueryOptions(sessionId, groupId), enabled: sessionId > 0 && groupId > 0 })
   const state = listen.data
+  const members = group?.members || []
+  const mePerson: ChatPerson = members.find(person => person.id === meId) || { id: meId, username: 'You', avatarUrl: null, permalinkUrl: null }
 
-  useEffect(() => {
-    setOpen(false); autoOpened.current = false; setIssue('')
-  }, [groupId, sessionId])
-
-  useEffect(() => {
-    if (state?.active && !autoOpened.current) { autoOpened.current = true; setOpen(true) }
-  }, [state?.active])
-
-  useEffect(() => {
-    if (state?.active && ignoredGroupId !== groupId && useChat.getState().listenGroupId !== groupId) {
-      useChat.getState().setListenGroup(groupId)
-    }
-  }, [state?.active, ignoredGroupId, groupId])
-
-  const connected = listenGroupId === groupId
-  const refresh = async () => { await queryClient.invalidateQueries({ queryKey: ['chat', sessionId, 'listen', groupId] }) }
-  const action = async (name: 'play' | 'pause' | 'next' | 'seek' | 'jump', extra: Record<string, unknown> = {}) => {
-    if (busy) return
-    setBusy(true); setIssue('')
-    try {
-      await api.chat('listen_action', { groupId, action: name, ...extra })
-      await refresh()
-    } catch (cause) { setIssue(chatError(cause, english)) } finally { setBusy(false) }
+  const isNetwork = (cause: unknown) => ['network', 'invalid_response', 'upstream'].includes(String(cause instanceof Error ? cause.message : cause))
+  const publishRoom = (next: ChatListenState, stillOffline = false) => {
+    saveRoomCache(groupId, next)
+    queryClient.setQueryData(queryKey, next)
+    useChat.getState().setListenOffline(stillOffline)
   }
+  const currentRoom = (at = Date.now()) => state ?? loadRoomCache(groupId) ?? emptyRoom(groupId, group?.ownerId || meId, group?.ownerId || meId, at)
+  const refresh = () => queryClient.invalidateQueries({ queryKey })
 
+  useEffect(() => { setOpen(false); autoOpened.current = false; setIssue(''); setPickerOpen(false); setInviteOpen(false); setManageOpen(false); setHistoryOpen(false); setTasteOpen(false); setSaveOpen(false) }, [groupId, sessionId])
+  useEffect(() => { if (state?.active && !autoOpened.current) { autoOpened.current = true; setOpen(true) } }, [state?.active])
+  useEffect(() => {
+    if (state?.active && ignoredGroupId !== groupId && useChat.getState().listenGroupId !== groupId) useChat.getState().setListenGroup(groupId)
+  }, [state?.active, ignoredGroupId, groupId])
+  useEffect(() => {
+    const online = () => { void refresh() }
+    window.addEventListener('online', online)
+    return () => window.removeEventListener('online', online)
+  }, [sessionId, groupId])
+  useEffect(() => {
+    if (!state?.isPlaying && !state?.reactions?.length) return
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [state?.isPlaying, state?.revision, state?.reactions?.length])
+  useEffect(() => {
+    const trackId = state?.current?.id
+    if (!trackId) { setTrackComments([]); return }
+    let alive = true
+    const load = async () => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) { setTrackComments((state.reactions || []).filter(row => row.trackId === trackId)); return }
+      try { const result = await api.chat<{ reactions: ChatListenReaction[] }>('listen_reactions', { groupId, trackId, limit: 100 }); if (alive) setTrackComments(result.reactions) }
+      catch { if (alive) setTrackComments((state?.reactions || []).filter(row => row.trackId === trackId)) }
+    }
+    void load()
+    return () => { alive = false }
+  }, [groupId, state?.current?.id, state?.reactions?.length])
+
+  const canControl = state ? canControlRoom(state, meId) : true
+  const canManage = state ? canManageRoom(state, meId) : false
+  const connected = listenGroupId === groupId
   const current = state?.current || null
   const active = !!state?.active
-  const unavailable = !!listen.error
-  return <section className={`chat-listen ${open ? 'is-open' : ''}`}>
-    <button type="button" className="chat-listen-bar" onClick={() => setOpen(value => !value)} aria-expanded={open}>
-      <span className={`chat-listen-icon ${active && connected ? 'is-live' : ''}`}><Headphones size={16} /></span>
-      <span className="chat-listen-summary">
-        <strong>{active ? t('Слушаем вместе', 'Listening together') : t('Слушать вместе', 'Listen together')}</strong>
-        <small>{unavailable ? t('Обнови сервер, чтобы включить общий плеер', 'Update the server to enable the shared player') : current ? `${current.title} · ${current.artist}` : t('Общая очередь для всей группы', 'Shared queue for the whole group')}</small>
-      </span>
-      {active && <span className="chat-listen-live">{!connected ? t('Отключено', 'Disconnected') : state?.isPlaying ? t('Играет', 'Playing') : t('Пауза', 'Paused')}</span>}
-      {open ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-    </button>
-    {open && <div className="chat-listen-panel">
-      {unavailable && <p className="chat-listen-error" role="alert">{t('Сервер ещё не поддерживает совместное прослушивание. Обнови backend Veirune.', 'The server does not support listening together yet. Update the Veirune backend.')}</p>}
-      {!unavailable && <>
-        <div className="chat-listen-now">
-          {current ? <>
-            <span className="chat-listen-art">{current.artworkUrl ? <RemoteImage src={current.artworkUrl} pixels={120} alt="" /> : <Music2 size={20} />}</span>
-            <span className="chat-listen-meta"><strong>{current.title}</strong><small>{current.artist}</small></span>
-            <span className="chat-listen-time">{formatClock(state?.positionMs || 0)}{(current.durationMs || 0) > 0 ? ` / ${formatClock(current.durationMs || 0)}` : ''}</span>
-            <div className="chat-listen-controls">
-              <button type="button" className="icon-button chat-listen-play" disabled={busy} aria-label={state?.isPlaying ? t('Пауза', 'Pause') : t('Играть', 'Play')} onClick={() => void action(state?.isPlaying ? 'pause' : 'play')}>{state?.isPlaying ? <Pause size={17} /> : <Play size={17} />}</button>
-              <button type="button" className="icon-button" disabled={busy} aria-label={t('Следующий трек', 'Next track')} onClick={() => void action('next')}><SkipForward size={17} /></button>
-            </div>
-          </> : <div className="chat-listen-empty"><Headphones size={18} /><span>{t('Добавь первый трек — он включится у всех участников.', 'Add the first track and it will start for everyone.')}</span></div>}
-        </div>
-        {!!state?.queue.length && <ol className="chat-listen-queue">
-          {state.queue.map((item, index) => <li key={item.id}>
-            <button type="button" className="chat-listen-queue-play" disabled={busy} title={t('Включить сейчас', 'Play now')} onClick={() => void action('jump', { itemId: item.id })}><Play size={13} /></button>
-            <span className="chat-listen-queue-art">{item.track.artworkUrl ? <RemoteImage src={item.track.artworkUrl} pixels={80} alt="" /> : <Music2 size={14} />}</span>
-            <span className="chat-listen-queue-meta"><strong>{item.track.title}</strong><small>{item.track.artist}{item.addedBy ? ` · ${t('добавил', 'added by')} ${item.addedBy.username}` : ''}</small></span>
-            <span className="chat-listen-queue-index">{index + 1}</span>
-          </li>)}
-        </ol>}
-        <div className="chat-listen-actions">
-          <button type="button" className="secondary-button" disabled={!state || busy} onClick={onOpenPicker}><Plus size={15} /> {t('Добавить трек в очередь', 'Add track to queue')}</button>
-          {active && (connected
-            ? <button type="button" className="secondary-button" onClick={() => { useChat.getState().setListenGroup(null); useChat.getState().setListenIgnoredGroup(groupId) }}><LogOut size={14} /> {t('Отключиться', 'Disconnect')}</button>
-            : <button type="button" className="secondary-button" onClick={() => { useChat.getState().setListenIgnoredGroup(null); useChat.getState().setListenGroup(groupId) }}><Headphones size={14} /> {t('Подключиться к плееру', 'Join player')}</button>)}
-          <span>{t('Управлять и добавлять треки может любой участник группы. Музыка продолжает синхронизироваться на других страницах.', 'Anyone in the group can add tracks and control playback. Music keeps syncing on other pages.')}</span>
-        </div>
-      </>}
-      {issue && <p className="chat-listen-error" role="alert">{issue}</p>}
-    </div>}
-  </section>
+  const duration = current?.durationMs || 0
+  const live = state ? liveRoomPosition(state, now) : 0
+  const hostName = state?.controller?.username || members.find(person => person.id === state?.controllerId)?.username || t('Создатель группы', 'Group creator')
+  const unavailable = listen.isError && !state
+
+  const action = async (name: 'play' | 'pause' | 'next' | 'seek' | 'jump', extra: Record<string, unknown> = {}) => {
+    if (busy) return
+    if (state && !canControlRoom(state, meId)) { setIssue(chatError('host_only', english)); return }
+    if (state?.seekLocked && name === 'seek') { setIssue(chatError('seek_locked', english)); return }
+    setBusy(true); setIssue('')
+    const at = Date.now()
+    const optimistic = applyLocalPlayback(currentRoom(at), name, at, { positionMs: typeof extra.positionMs === 'number' ? extra.positionMs : undefined, itemId: typeof extra.itemId === 'number' ? extra.itemId : undefined })
+    try {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) throw Error('network')
+      const next = await api.chat<ChatListenState>('listen_action', { groupId, action: name, ...extra })
+      publishRoom(next); setSeek(null); setNow(Date.now())
+    } catch (cause) {
+      if (isNetwork(cause)) { queueRoomAction(groupId, 'listen_action', { groupId, action: name, ...extra }); publishRoom(optimistic, true); setSeek(null); setNow(at) }
+      else setIssue(chatError(cause, english))
+    } finally { setBusy(false) }
+  }
+
+  const addToQueue = async (item: ChatMusicPick) => {
+    if (item.kind === 'playlist') {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) throw Error('network')
+      const result = await api.tracks('playlist', undefined, item.id)
+      if (result.status !== 'ready' || !result.data.length) throw Error('queue_empty')
+      const tracks = result.data.slice(0, 30)
+      let added = 0, skipped = 0
+      for (const track of tracks) {
+        try {
+          const next = await api.chat<ChatListenState>('listen_add', { groupId, trackId: track.id })
+          publishRoom(next); added += 1
+        } catch (cause) {
+          if (isNetwork(cause)) {
+            const trackValue: ChatListenTrack = { id: track.id, kind: 'track', title: track.title, artist: artist(track), url: track.permalink_url || '', artworkUrl: track.artwork_url || track.artwork?.['500x500'] || null, album: false, durationMs: track.full_duration_ms || track.duration || 0 }
+            queueRoomAction(groupId, 'listen_add', { groupId, trackId: track.id })
+            publishRoom(applyLocalQueueAdd(currentRoom(), trackValue, mePerson), true); added += 1
+          } else skipped += 1
+        }
+      }
+      if (!added) throw Error('queue_failed')
+      if (skipped) console.info(`Shared queue skipped ${skipped} unavailable tracks`)
+      return
+    }
+    const at = Date.now()
+    const track: ChatListenTrack = { id: item.id, kind: 'track', title: item.title, artist: item.artist, url: item.url, artworkUrl: item.artworkUrl, album: false, durationMs: item.durationMs || 0 }
+    const optimistic = applyLocalQueueAdd(currentRoom(at), track, mePerson, at)
+    try {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) throw Error('network')
+      const next = await api.chat<ChatListenState>('listen_add', { groupId, trackId: item.id })
+      publishRoom(next); setNow(Date.now())
+    } catch (cause) {
+      if (isNetwork(cause)) { queueRoomAction(groupId, 'listen_add', { groupId, trackId: item.id }); publishRoom(optimistic, true); setNow(at); return }
+      throw cause
+    }
+  }
+
+  const toggleQueue = async (item: ChatListenState['queue'][number], kind: 'vote' | 'like') => {
+    if (!state || item.id < 0 || itemBusy) return
+    const key = `${kind}:${item.id}`
+    const activeValue = kind === 'vote' ? !item.voted : !item.liked
+    const before = state
+    const optimistic = kind === 'vote' ? applyLocalQueueVote(state, item.id, activeValue) : applyLocalQueueLike(state, item.id, activeValue)
+    saveRoomCache(groupId, optimistic); queryClient.setQueryData(queryKey, optimistic); setItemBusy(key); setIssue('')
+    try {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) throw Error('network')
+      const next = await api.chat<ChatListenState>(kind === 'vote' ? 'listen_vote' : 'listen_like', { groupId, itemId: item.id, active: activeValue })
+      publishRoom(next)
+    } catch (cause) {
+      if (isNetwork(cause)) { queueRoomAction(groupId, kind === 'vote' ? 'listen_vote' : 'listen_like', { groupId, itemId: item.id, active: activeValue }); publishRoom(optimistic, true) }
+      else { publishRoom(before); setIssue(chatError(cause, english)) }
+    } finally { setItemBusy(null) }
+  }
+
+  const sendReaction = async (emoji?: string, text?: string) => {
+    if (reactionBusy) return
+    const trimmed = text?.trim()
+    if (!emoji && !trimmed) return
+    const at = Date.now(), base = currentRoom(at)
+    const positionMs = !emoji && trimmed && base.current ? Math.round(liveRoomPosition(base, at)) : undefined
+    const input: Record<string, unknown> = emoji ? { groupId, emoji } : { groupId, text: trimmed, ...(positionMs !== undefined ? { positionMs } : {}) }
+    const optimistic: ChatListenReaction = { id: -at, groupId, userId: meId, user: mePerson, emoji: emoji ?? null, text: emoji ? null : trimmed || null, positionMs: positionMs ?? null, trackId: base.current?.id ?? null, createdAt: at }
+    setReactionBusy(true); setIssue('')
+    try {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) throw Error('network')
+      const created = await api.chat<ChatListenReaction>('listen_react', input)
+      publishRoom(applyLocalReaction(state ?? base, created)); setNow(Date.now()); setComment('')
+    } catch (cause) {
+      if (isNetwork(cause)) { queueRoomAction(groupId, 'listen_react', input); publishRoom(applyLocalReaction(state ?? base, optimistic), true); setNow(at); setComment('') }
+      else setIssue(chatError(cause, english))
+    } finally { setReactionBusy(false) }
+  }
+
+  const updateSettings = async (patch: { hostOnly?: boolean; seekLocked?: boolean }) => {
+    const next = await api.chat<ChatListenState>('listen_settings', { groupId, ...patch })
+    publishRoom(next); setNow(Date.now())
+    return next
+  }
+  const transferHost = async (userId: number) => {
+    const next = await api.chat<ChatListenState>('listen_host', { groupId, userId })
+    publishRoom(next); setNow(Date.now())
+    return next
+  }
+
+  const commentMap = new Map<number, ChatListenReaction>()
+  for (const row of trackComments) commentMap.set(row.id, row)
+  for (const row of state?.reactions || []) if (row.trackId === current?.id) commentMap.set(row.id, row)
+  const shownComments = [...commentMap.values()].filter(row => row.positionMs != null || row.text).sort((a, b) => (a.positionMs ?? 0) - (b.positionMs ?? 0) || a.id - b.id).slice(-30)
+  const floating = (state?.reactions || []).filter(row => row.createdAt <= now + 4000 && now - row.createdAt < 8000).slice(-5)
+
+  return <>
+    <section className={`chat-listen ${open ? 'is-open' : ''} ${offline ? 'is-offline' : ''}`}>
+      <button type="button" className="chat-listen-bar" onClick={() => setOpen(value => !value)} aria-expanded={open}>
+        <span className={`chat-listen-icon ${active && connected ? 'is-live' : ''}`}><Headphones size={16} /></span>
+        <span className="chat-listen-summary">
+          <strong>{active ? t('Слушаем вместе', 'Listening together') : t('Слушать вместе', 'Listen together')}</strong>
+          <small>{unavailable ? t('Обнови сервер, чтобы включить общий плеер', 'Update the server to enable the shared player') : offline ? t('Нет сети · сохранённая очередь', 'Offline · cached queue') : current ? `${current.title} · ${current.artist}` : state?.queue.length ? t('В очереди уже есть треки', 'Tracks are waiting in the queue') : t('Общая очередь для всей группы', 'Shared queue for the whole group')}</small>
+        </span>
+        {(active || offline) && <span className={`chat-listen-live ${offline ? 'offline' : ''}`}>{offline ? t('Офлайн', 'Offline') : !connected ? t('Отключено', 'Disconnected') : state?.isPlaying ? t('Играет', 'Playing') : t('Пауза', 'Paused')}</span>}
+        {open ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+      </button>
+      {open && <div className="chat-listen-panel">
+        {unavailable && <div className="chat-listen-error" role="alert">{t('Сервер ещё не поддерживает совместное прослушивание. Обнови backend Veirune.', 'The server does not support listening together yet. Update the Veirune backend.')} <button type="button" className="text-button" onClick={() => void refresh()}>{t('Повторить', 'Retry')}</button></div>}
+        {!unavailable && <>
+          <div className="chat-listen-meta-row">
+            <span className="chat-listen-host"><Crown size={12} /> {t('Ведущий', 'Host')}: <strong>{hostName}</strong></span>
+            {state?.hostOnly && <span className="chat-listen-policy"><Lock size={11} /> {t('Только ведущий', 'Host only')}</span>}
+            {state?.seekLocked && <span className="chat-listen-policy"><Lock size={11} /> {t('Без перемотки', 'Seek locked')}</span>}
+            {!canControl && <span className="chat-listen-policy">{t('Управляет ведущий', 'Host controls')}</span>}
+          </div>
+          {offline && <p className="chat-listen-offline-note" role="status">{t('Нет сети. Очередь сохранена на устройстве — изменения отправятся автоматически после подключения.', 'Offline. The queue is cached on this device — changes will sync automatically when you reconnect.')}</p>}
+          <div className="chat-listen-now">
+            {current ? <>
+              <span className="chat-listen-art">{current.artworkUrl ? <RemoteImage src={current.artworkUrl} pixels={120} alt="" /> : <Music2 size={20} />}</span>
+              <span className="chat-listen-meta"><strong>{current.title}</strong><small>{current.artist}</small></span>
+              <span className="chat-listen-time">{formatClock(seek ?? live)}{duration > 0 ? ` / ${formatClock(duration)}` : ''}</span>
+              <div className="chat-listen-controls">
+                <button type="button" className="icon-button chat-listen-play" disabled={busy || !canControl} aria-label={state?.isPlaying ? t('Пауза', 'Pause') : t('Играть', 'Play')} onClick={() => void action(state?.isPlaying ? 'pause' : 'play')}>{state?.isPlaying ? <Pause size={17} /> : <Play size={17} />}</button>
+                <button type="button" className="icon-button" disabled={busy || !canControl} aria-label={t('Следующий трек', 'Next track')} onClick={() => void action('next')}><SkipForward size={17} /></button>
+              </div>
+              <label className="chat-listen-seek">
+                <input type="range" min={0} max={Math.max(1, duration)} value={Math.min(Math.max(1, duration), Math.max(0, Math.round(seek ?? live)))} disabled={!duration || !!state?.seekLocked || !canControl} aria-label={t('Позиция в общем плеере', 'Shared playback position')} onChange={event => setSeek(Number(event.target.value))} onPointerUp={() => { if (seek !== null) { void action('seek', { positionMs: Math.round(seek) }); setSeek(null) } }} onKeyUp={() => { if (seek !== null) { void action('seek', { positionMs: Math.round(seek) }); setSeek(null) } }} />
+                <span><time>{formatClock(seek ?? live)}</time><time>{duration ? formatClock(duration) : '—'}</time></span>
+              </label>
+              {!!shownComments.length && <div className="chat-listen-comments">{shownComments.slice(-8).map(row => <button type="button" key={row.id} className="chat-listen-comment" disabled={row.positionMs == null || !duration || !!state?.seekLocked || !canControl} onClick={() => { if (row.positionMs != null) void action('seek', { positionMs: Math.min(duration, row.positionMs) }) }}>{row.positionMs != null && <span>{formatClock(row.positionMs)}</span>}<strong>{row.user?.username || '—'}</strong><em>{row.emoji || row.text}</em></button>)}</div>}
+            </> : <div className="chat-listen-empty"><Headphones size={18} /><span>{state?.queue.length ? t('Очередь готова. Запусти воспроизведение, и треки пойдут для всех участников.', 'The queue is ready. Start playback and it will play for everyone.') : t('Добавь первый трек — он включится у всех участников.', 'Add the first track and it will start for everyone.')}</span>{!!state?.queue.length && <button type="button" className="secondary-button" disabled={busy || !canControl} onClick={() => void action('play')}><Play size={14} />{t('Запустить', 'Start')}</button>}</div>}
+          </div>
+          <div className="chat-listen-reactions-bar">{['🔥', '❤️', '😂', '🤯', '👏', '🎉'].map(emoji => <button type="button" key={emoji} className="chat-listen-emoji" disabled={reactionBusy} aria-label={t(`Реакция ${emoji}`, `React ${emoji}`)} onClick={() => void sendReaction(emoji)}>{emoji}</button>)}</div>
+          <form className="chat-listen-comment-form" onSubmit={event => { event.preventDefault(); void sendReaction(undefined, comment) }}>
+            <input value={comment} maxLength={140} placeholder={current ? t(`Комментарий к ${formatClock(live)}…`, `Comment at ${formatClock(live)}…`) : t('Комментарий к комнате…', 'Comment on the room…')} aria-label={t('Комментарий к треку', 'Track comment')} onChange={event => setComment(event.target.value)} />
+            <button type="submit" className="icon-button" disabled={reactionBusy || !comment.trim()} aria-label={t('Отправить комментарий', 'Send comment')}>{reactionBusy ? <LoaderCircle className="spin" size={15} /> : <Send size={15} />}</button>
+          </form>
+          {!!state?.queue.length && <ol className="chat-listen-queue">
+            {sortRoomQueue(state.queue).map((item, index) => <li key={item.id}>
+              <button type="button" className="chat-listen-queue-play" disabled={busy || !canControl || item.id < 0} title={t('Включить сейчас', 'Play now')} onClick={() => void action('jump', { itemId: item.id })}><Play size={13} /></button>
+              <span className="chat-listen-queue-art">{item.track.artworkUrl ? <RemoteImage src={item.track.artworkUrl} pixels={80} alt="" /> : <Music2 size={14} />}</span>
+              <span className="chat-listen-queue-meta"><strong>{index + 1}. {item.track.title}{item.id < 0 && <em className="chat-listen-pending"> · {t('ждёт сети', 'pending sync')}</em>}</strong><small>{item.track.artist}{item.addedBy ? ` · ${t('добавил', 'added by')} ${item.addedBy.username}` : ''}</small></span>
+              <span className="chat-listen-queue-actions">
+                <button type="button" className={`chat-listen-vote ${item.voted ? 'active' : ''}`} disabled={itemBusy === `vote:${item.id}` || item.id < 0} aria-pressed={item.voted} aria-label={t('Поднять трек в очереди', 'Vote track up')} onClick={() => void toggleQueue(item, 'vote')}>{itemBusy === `vote:${item.id}` ? <LoaderCircle className="spin" size={11} /> : <ArrowUp size={11} />}{item.votes}</button>
+                <button type="button" className={`chat-listen-like ${item.liked ? 'active' : ''}`} disabled={itemBusy === `like:${item.id}` || item.id < 0} aria-pressed={item.liked} aria-label={t('Нравится трек в очереди', 'Like queued track')} onClick={() => void toggleQueue(item, 'like')}>{itemBusy === `like:${item.id}` ? <LoaderCircle className="spin" size={11} /> : <Heart size={11} fill={item.liked ? 'currentColor' : 'none'} />}{item.likes}</button>
+              </span>
+            </li>)}
+          </ol>}
+          <div className="chat-listen-actions">
+            <button type="button" className="secondary-button" disabled={!state || busy} onClick={() => setPickerOpen(true)}><Plus size={15} /> {t('Добавить трек в очередь', 'Add track to queue')}</button>
+            {active && (connected
+              ? <button type="button" className="secondary-button" onClick={() => { useChat.getState().setListenGroup(null); useChat.getState().setListenIgnoredGroup(groupId) }}><LogOut size={14} /> {t('Отключиться', 'Disconnect')}</button>
+              : <button type="button" className="secondary-button" onClick={() => { useChat.getState().setListenIgnoredGroup(null); useChat.getState().setListenGroup(groupId) }}><Headphones size={14} /> {t('Подключиться к плееру', 'Join player')}</button>)}
+            <span>{state?.hostOnly ? t('Плеером управляет ведущий. Добавлять треки, голосовать и ставить лайки могут все участники.', 'The host controls playback. Everyone can add tracks, vote and like.') : t('Управлять плеером и добавлять треки может любой участник группы. Голосуй за очередь, чтобы поднять трек выше.', 'Anyone in the group can control playback and add tracks. Vote on the queue to move a track up.')}</span>
+          </div>
+          <div className="chat-listen-tools">
+            <button type="button" className="secondary-button" onClick={() => setInviteOpen(true)}><UserPlus size={14} /> {t('Пригласить', 'Invite')}</button>
+            <button type="button" className="secondary-button" onClick={() => { setSaveSessionId(undefined); setSaveOpen(true) }}><Plus size={14} /> {t('В плейлист', 'Save playlist')}</button>
+            <button type="button" className="secondary-button" onClick={() => setHistoryOpen(true)}><History size={14} /> {t('История', 'History')}</button>
+            <button type="button" className="secondary-button" onClick={() => setManageOpen(true)}><Crown size={14} /> {t('Ведущий', 'Host')}</button>
+            <button type="button" className="secondary-button" onClick={() => setTasteOpen(true)}><Sparkles size={14} /> {t('Общий вкус', 'Group taste')}</button>
+          </div>
+        </>}
+        {issue && <p className="chat-listen-error" role="alert">{issue}</p>}
+      </div>}
+    </section>
+    <ChatMusicDialog open={pickerOpen} mode="queue" english={english} onPick={addToQueue} onClose={() => setPickerOpen(false)} />
+    <InviteRoomDialog open={inviteOpen} groupId={groupId} groupTitle={group?.title || t('Группа', 'Group')} english={english} onClose={() => setInviteOpen(false)} />
+    <RoomManageDialog open={manageOpen} groupId={groupId} room={state || null} members={members} meId={meId} english={english} onUpdated={next => publishRoom(next)} onClose={() => setManageOpen(false)} />
+    <RoomHistoryDialog open={historyOpen} groupId={groupId} groupTitle={group?.title || t('Группа', 'Group')} english={english} onClose={() => setHistoryOpen(false)} onSave={sessionId => { setSaveSessionId(sessionId); setHistoryOpen(false); setSaveOpen(true) }} />
+    <SaveRoomDialog open={saveOpen} groupId={groupId} groupTitle={group?.title || t('Группа', 'Group')} sessionId={saveSessionId} hasQueue={!!state?.queue.length} english={english} onClose={() => setSaveOpen(false)} />
+    <GroupTasteDialog open={tasteOpen} groupId={groupId} groupTitle={group?.title || t('Группа', 'Group')} members={members} room={state || null} english={english} onAdd={async track => { await addToQueue({ kind: 'track', id: track.id, title: track.title, artist: track.artist, artworkUrl: track.artworkUrl || null, url: track.url, album: false, durationMs: track.durationMs }) }} onClose={() => setTasteOpen(false)} />
+    {!!floating.length && <div className="chat-reaction-float" aria-hidden="true">{floating.map(row => <span className="chat-reaction-bubble" key={row.id}><b>{row.emoji || '💬'}</b>{row.text && <em>{row.text}</em>}<small>{row.user?.username}</small></span>)}</div>}
+  </>
 }
 
 export function MessagesPage() {
@@ -241,7 +407,12 @@ export function MessagesPage() {
   const inbox = useQuery({ queryKey: ['chat', session.id, 'inbox'], queryFn: () => api.chat<ChatInbox>('inbox'), enabled: session.ready, refetchInterval: () => document.visibilityState === 'visible' ? 3000 : false, retry: 1 })
   const contacts = useQuery({ queryKey: ['chat', session.id, 'contacts'], queryFn: () => api.chat<ChatContacts>('contacts'), enabled: session.ready, refetchInterval: 60_000, staleTime: 30_000, retry: 1 })
   const [search, setSearch] = useState(''), [issue, setIssue] = useState(''), [sending, setSending] = useState(false), [olderBusy, setOlderBusy] = useState(false)
-  const [musicMode, setMusicMode] = useState<'attach' | 'queue' | null>(null), [reportOpen, setReportOpen] = useState(false)
+  const [musicMode, setMusicMode] = useState<'attach' | null>(null), [reportOpen, setReportOpen] = useState(false), [joinOpen, setJoinOpen] = useState(false), [joinCode, setJoinCode] = useState('')
+  const inviteCode = useChat(state => state.inviteCode)
+  useEffect(() => {
+    if (!inviteCode) return
+    setJoinCode(inviteCode); setJoinOpen(true); useChat.getState().setInviteCode(null)
+  }, [inviteCode])
   const [groupOpen, setGroupOpen] = useState(false), [groupName, setGroupName] = useState(''), [groupMembers, setGroupMembers] = useState<number[]>([]), [groupBusy, setGroupBusy] = useState(false), [groupIssue, setGroupIssue] = useState('')
   const [feed, setFeed] = useState<{ owner: number; thread: string | null; rows: ChatMessage[]; hasOlder: boolean }>({ owner: 0, thread: null, rows: [], hasOlder: false })
   const cursor = useRef({ owner: 0, thread: null as string | null, after: 0 })
@@ -383,21 +554,10 @@ export function MessagesPage() {
   const visibleConversations = (inbox.data?.conversations || []).filter(item => ((item.kind === 'group' ? item.title || t('Группа', 'Group') : item.peer?.username || '')).toLocaleLowerCase().includes(search.toLocaleLowerCase()))
   const visibleContacts = (contacts.data?.contacts || []).filter(person => person.username.toLocaleLowerCase().includes(search.toLocaleLowerCase()))
   const musicOpen = musicMode !== null
-  const uploads = useQuery({ queryKey: ['tracks', 'uploads'], queryFn: () => api.tracks('uploads'), enabled: musicOpen, refetchInterval: result => result.state.data?.status === 'loading' ? 1200 : false })
-  const likes = useQuery({ queryKey: ['tracks', 'likes', undefined, undefined], queryFn: () => api.tracks('likes'), enabled: musicOpen, refetchInterval: result => result.state.data?.status === 'loading' ? 1200 : false })
-  const [musicSearch, setMusicSearch] = useState('')
-  const music = [...new Map([...(uploads.data?.status === 'ready' ? uploads.data.data : []), ...(likes.data?.status === 'ready' ? likes.data.data : [])].map(track => [track.id, track])).values()].filter(track => [track.title, artist(track)].some(value => value.toLocaleLowerCase().includes(musicSearch.toLocaleLowerCase())))
-  const attach = async (track: Track) => {
-    if (musicMode === 'queue' && threadId && threadKind === 'group') {
-      try {
-        await api.chat('listen_add', { groupId: threadId, trackId: track.id })
-        await queryClient.invalidateQueries({ queryKey: ['chat', session.id, 'listen', threadId] })
-        setMusicMode(null)
-      } catch (cause) { setIssue(chatError(cause, !!english)) }
-      return
-    }
-    if (threadId && activeKey) useChat.getState().edit(activeKey, { attachment: { id: track.id, kind: 'track', title: track.title, artworkUrl: track.artwork_url || null, artist: artist(track), url: track.permalink_url || '', album: false }, nonce: null })
+  const attach = async (item: ChatMusicPick) => {
+    if (threadId && activeKey) useChat.getState().edit(activeKey, { attachment: { id: item.id, kind: item.kind, title: item.title, artworkUrl: item.artworkUrl, artist: item.artist, url: item.url, album: item.album }, nonce: null })
     setMusicMode(null)
+    window.setTimeout(() => composer.current?.focus({ preventScroll: true }), 0)
   }
   const conversationName = (item: Conversation) => item.kind === 'group' || (!item.peer && item.title) ? item.title || t('Группа', 'Group') : item.peer?.username || t('Диалог', 'Conversation')
   const lastPreview = (item: Conversation) => {
@@ -413,6 +573,7 @@ export function MessagesPage() {
       <aside className="chat-list">
         <div className="chat-list-top">
           <input aria-label={t('Поиск диалогов и друзей', 'Search conversations and friends')} placeholder={t('Найти друга или группу…', 'Find a friend or group…')} value={search} onChange={event => setSearch(event.target.value)} />
+          <button type="button" className="secondary-button chat-join-code" title={t('Войти по коду приглашения', 'Join with an invite code')} aria-label={t('Войти по коду приглашения', 'Join with an invite code')} onClick={() => setJoinOpen(true)}><Ticket size={15} /></button>
           <button type="button" className="secondary-button chat-new-group" onClick={openGroupDialog}><Users size={15} /> {t('Группа', 'Group')}</button>
         </div>
         {inbox.error && <p role="alert">{chatError(inbox.error, !!english)}</p>}
@@ -443,7 +604,7 @@ export function MessagesPage() {
             </>}
           </div>
         </header>
-        {threadKind === 'group' && threadId && <GroupListenSection key={threadId} groupId={threadId} sessionId={session.id} english={!!english} onOpenPicker={() => setMusicMode('queue')} />}
+        {threadKind === 'group' && threadId && <GroupListenSection key={threadId} groupId={threadId} group={group} sessionId={session.id} meId={session.id} english={!!english} />}
         <div className="chat-history" ref={scroller} aria-label={t('История диалога', 'Conversation history')} onScroll={() => { const el = scroller.current; if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 70; markRead() }}>
           {feed.hasOlder && rows.length > 0 && <button className="text-button chat-older" disabled={olderBusy} onClick={() => void older()}>{t('Ранние сообщения', 'Earlier messages')}</button>}{page.isPending && <LoaderCircle className="spin" />}{page.error && <p role="alert">{chatError(page.error, !!english)}</p>}
           {rows.map(row => <article key={row.id} className={`chat-message ${row.senderId === session.id ? 'mine' : ''}`}><div className="chat-bubble">
@@ -463,13 +624,7 @@ export function MessagesPage() {
         </form>
       </> : <div className="chat-empty"><MessageCircle size={38} /><p>{t('Выбери диалог, группу или друга, чтобы начать общение.', 'Choose a conversation, group or friend to start chatting.')}</p></div>}</section>
     </div>}{issue && <p className="error-text" role="alert">{issue}</p>}
-    <Dialog.Root open={musicOpen} onOpenChange={open => { if (!open) setMusicMode(null) }}><Dialog.Portal><Dialog.Overlay className="dialog-overlay" /><Dialog.Content className="chat-share-dialog" onCloseAutoFocus={event => { event.preventDefault(); composer.current?.focus({ preventScroll: true }) }}>
-      <Dialog.Title>{musicMode === 'queue' ? t('Добавить трек в общую очередь', 'Add track to shared queue') : t('Добавить музыку', 'Add music')}</Dialog.Title>
-      <Dialog.Description>{musicMode === 'queue' ? t('Трек увидят и услышат все участники группы', 'Everyone in the group will hear this track') : t('Твои лайки и загрузки', 'Your likes and uploads')}</Dialog.Description>
-      <input aria-label={t('Найти музыку', 'Find music')} value={musicSearch} onChange={event => setMusicSearch(event.target.value)} placeholder={t('Найти трек…', 'Find a track…')} />
-      <div className="chat-music-picker">{music.slice(0, 100).map(track => <button key={track.id} onClick={() => void attach(track)}><Music2 size={18} /><span><strong>{track.title}</strong><small>{artist(track)}</small></span><Plus size={16} /></button>)}{!music.length && <p>{t('Лайкни или загрузи трек — он появится здесь.', 'Like or upload a track to see it here.')}</p>}</div>
-      <Dialog.Close className="icon-button chat-dialog-close" aria-label={t('Закрыть', 'Close')}><X size={18} /></Dialog.Close>
-    </Dialog.Content></Dialog.Portal></Dialog.Root>
+    <ChatMusicDialog open={musicOpen} mode="attach" english={!!english} onPick={attach} onClose={() => { setMusicMode(null); composer.current?.focus({ preventScroll: true }) }} />
     <Dialog.Root open={groupOpen} onOpenChange={setGroupOpen}><Dialog.Portal><Dialog.Overlay className="dialog-overlay" /><Dialog.Content className="chat-share-dialog chat-group-dialog">
       <Dialog.Title>{t('Новая группа', 'New group')}</Dialog.Title>
       <Dialog.Description>{t('Создай группу с друзьями и слушайте музыку вместе.', 'Create a group with friends and listen together.')}</Dialog.Description>
@@ -482,6 +637,7 @@ export function MessagesPage() {
       <div className="chat-group-actions"><button type="button" className="primary-button" disabled={groupBusy || !groupName.trim() || !groupMembers.length} onClick={() => void createGroup()}>{groupBusy ? <LoaderCircle className="spin" size={17} /> : <Users size={16} />} {t('Создать группу', 'Create group')}</button></div>
       <Dialog.Close className="icon-button chat-dialog-close" aria-label={t('Закрыть', 'Close')}><X size={18} /></Dialog.Close>
     </Dialog.Content></Dialog.Portal></Dialog.Root>
+    <JoinInviteDialog open={joinOpen} english={!!english} initialCode={joinCode} onClose={() => { setJoinOpen(false); setJoinCode('') }} onJoined={group => { setJoinOpen(false); setJoinCode(''); void invalidate(); selectConversation(group.id, 'group') }} />
     <Dialog.Root open={reportOpen} onOpenChange={setReportOpen}><Dialog.Portal><Dialog.Overlay className="dialog-overlay" /><Dialog.Content className="chat-share-dialog"><Dialog.Title>{t('Пожаловаться на диалог', 'Report conversation')}</Dialog.Title><Dialog.Description>{t('Собеседник будет заблокирован, а диалог убран в архив. Последние сообщения из диалога попадут в жалобу администратору Veirune.', 'The user will be blocked and the conversation archived. Recent messages will be included in the report to the Veirune administrator.')}</Dialog.Description><div className="chat-report-actions"><button className="secondary-button" onClick={() => void action('report', 'spam')}>{t('Спам', 'Spam')}</button><button className="secondary-button" onClick={() => void action('report', 'harassment')}>{t('Оскорбления', 'Harassment')}</button></div><Dialog.Close className="icon-button chat-dialog-close" aria-label={t('Закрыть', 'Close')}><X size={18} /></Dialog.Close></Dialog.Content></Dialog.Portal></Dialog.Root>
   </div>
 }

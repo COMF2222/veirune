@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import { chatActivationInterval, mergeChatMessages, chatError, chatTextParts, type ChatMessage } from '../src/chatTypes.ts'
 import { previewChat } from '../src/chatPreview.ts'
 import { useChat } from '../src/chatStore.ts'
+import { applyLocalPlayback, applyLocalQueueAdd, applyLocalQueueLike, applyLocalQueueVote, emptyRoom, sortRoomQueue } from '../src/chatRoomState.ts'
+import type { ChatGroup, ChatListenState } from '../src/chatTypes.ts'
 
 const row = (id: number): ChatMessage => ({ id, threadId: 1, senderId: 2, text: String(id), nonce: String(id), attachment: null, createdAt: id })
 test('message pages and repeated polls merge without duplicates and keep chronological order', () => {
@@ -55,4 +57,66 @@ test('chat registration recovers after backend deployment without polling signed
   assert.equal(chatActivationInterval(0, undefined, null), false)
   assert.equal(chatActivationInterval(1, undefined, 'sign_in'), false)
   assert.equal(chatActivationInterval(1, undefined, 'HTTP 403'), false)
+})
+
+test('preview room supports voting, likes, host controls, reactions, history, saving and invites', async () => {
+  const group = await previewChat<ChatGroup>('create_group', { name: 'Room', memberIds: [2] })
+  const gid = group.id
+  let state = await previewChat<ChatListenState>('listen_add', { groupId: gid, trackId: 1000 })
+  assert.equal(state.current?.id, 1000)
+  state = await previewChat<ChatListenState>('listen_add', { groupId: gid, trackId: 1001 })
+  state = await previewChat<ChatListenState>('listen_add', { groupId: gid, trackId: 1002 })
+  const second = state.queue[1]
+  state = await previewChat<ChatListenState>('listen_vote', { groupId: gid, itemId: second.id, active: true })
+  assert.equal(state.queue[0].id, second.id)
+  assert.equal(state.queue[0].voted, true)
+  state = await previewChat<ChatListenState>('listen_like', { groupId: gid, itemId: second.id, active: true })
+  assert.equal(state.queue[0].likes, 1)
+  state = await previewChat<ChatListenState>('listen_settings', { groupId: gid, hostOnly: true, seekLocked: true })
+  assert.equal(state.hostOnly, true)
+  assert.equal(state.seekLocked, true)
+  await assert.rejects(previewChat('listen_action', { groupId: gid, action: 'seek', positionMs: 1000 }), /seek_locked/)
+  state = await previewChat<ChatListenState>('listen_host', { groupId: gid, userId: 2 })
+  assert.equal(state.controllerId, 2)
+  await assert.rejects(previewChat('listen_action', { groupId: gid, action: 'pause' }), /host_only/)
+  await previewChat('listen_host', { groupId: gid, userId: 1 })
+  const reaction = await previewChat<{ emoji: string; trackId: number }>('listen_react', { groupId: gid, emoji: '🔥' })
+  assert.equal(reaction.emoji, '🔥')
+  const comment = await previewChat<{ text: string; positionMs: number }>('listen_react', { groupId: gid, text: 'drop', positionMs: 999999 })
+  assert.equal(comment.positionMs, 180000)
+  const reactions = await previewChat<{ reactions: unknown[] }>('listen_reactions', { groupId: gid, trackId: 1000 })
+  assert.equal(reactions.reactions.length, 2)
+  const history = await previewChat<{ sessions: { tracks: unknown[] }[] }>('listen_history', { groupId: gid })
+  assert.equal(history.sessions.length, 1)
+  assert.equal(history.sessions[0].tracks.length, 1)
+  const saved = await previewChat<{ title: string; trackCount: number }>('listen_save', { groupId: gid, title: 'Room mix', includeQueue: true })
+  assert.equal(saved.title, 'Room mix')
+  assert.ok(saved.trackCount >= 1)
+  const invite = await previewChat<{ code: string }>('create_invite', { groupId: gid })
+  assert.match(invite.code, /^[A-F0-9]{10}$/)
+  const preview = await previewChat<{ title: string; joined: boolean }>('invite_preview', { code: invite.code })
+  assert.equal(preview.title, 'Room')
+  assert.equal(preview.joined, true)
+  assert.equal((await previewChat<ChatGroup>('join_invite', { code: invite.code })).id, gid)
+})
+
+test('offline room optimistic updates keep queue order and playback responsive', () => {
+  const base = emptyRoom(9, 1, 1, 1000)
+  const track = { id: 55, kind: 'track' as const, title: 'Song', artist: 'A', url: '', artworkUrl: null, album: false, durationMs: 60000 }
+  const started = applyLocalQueueAdd(base, track, null, 5000)
+  assert.equal(started.current?.id, 55)
+  assert.equal(started.isPlaying, true)
+  const queued = applyLocalQueueAdd(started, { ...track, id: 56 }, null, 6000)
+  assert.equal(queued.queue.length, 1)
+  assert.ok(queued.queue[0].id < 0)
+  const sorted = sortRoomQueue([{ ...queued.queue[0], id: 2, votes: 1 }, { ...queued.queue[0], id: 1, votes: 3 }])
+  assert.deepEqual(sorted.map(item => item.id), [1, 2])
+  const voted = applyLocalQueueVote({ ...queued, queue: [{ ...queued.queue[0], id: 1, votes: 2 }, { ...queued.queue[0], id: 2, votes: 2 }] }, 1, true)
+  assert.equal(voted.queue[0].votes, 3)
+  assert.equal(applyLocalQueueLike(voted, 1, true).queue[0].likes, 1)
+  const paused = applyLocalPlayback(started, 'pause', 10000)
+  assert.equal(paused.isPlaying, false)
+  assert.equal(paused.positionMs, 5000)
+  const next = applyLocalPlayback({ ...started, queue: [{ ...queued.queue[0], id: 5, track: { ...track, id: 70 } }] }, 'next', 10000)
+  assert.equal(next.current?.id, 70)
 })

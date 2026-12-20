@@ -1126,6 +1126,31 @@
           "Fixed track timestamps, the Paused label and the Track, Artist only and Activity only modes."
         ]
       }
+    },
+    {
+      "version": "1.1.0",
+      "ru": {
+        "title": "Комнаты, приглашения и общий вкус",
+        "changes": [
+          "В комнаты теперь можно приглашать по временной ссылке или коду: друг вступает в группу и сразу попадает в общее прослушивание. Ссылка veirune://join/… открывается в приложении.",
+          "Очередь стала совместной: голосование поднимает треки выше, лайки сохраняются отдельно, а сессию можно сохранить в приватный плейлист SoundCloud.",
+          "Добавлены роли ведущего: режим «только ведущий управляет», передача пульта и блокировка перемотки; история комнаты показывает, что слушали и с кем.",
+          "В комнате появились быстрые эмодзи-реакции и комментарии с привязкой ко времени трека; раздел «Общий вкус» подбирает музыку по лайкам участников и запускает общую волну.",
+          "Комната работает устойчивее без сети: состояние и очередь кэшируются на устройстве, а действия автоматически отправляются после восстановления связи.",
+          "Выбор музыки в чатах показывает все лайки, загрузки и плейлисты без ограничения первыми 100 треками, ищет по выбранной подборке и по всему SoundCloud."
+        ]
+      },
+      "en": {
+        "title": "Rooms, invites and group taste",
+        "changes": [
+          "Rooms can now be joined with a temporary link or code: a friend joins the group and lands straight in shared listening. The veirune://join/… link opens in the app.",
+          "The queue is collaborative: votes move tracks up, likes are tracked separately, and a session can be saved to a private SoundCloud playlist.",
+          "Added host roles: host-only playback, remote transfer and seek locking; room history shows what was played and with whom.",
+          "Rooms now have quick emoji reactions and timestamped track comments, and Group Taste suggests music from members' likes and starts a group wave.",
+          "Rooms are more resilient offline: state and queue are cached on the device and actions sync automatically when the connection returns.",
+          "The chat music picker shows all likes, uploads and playlists instead of the first 100 tracks, and searches both the selected source and all of SoundCloud."
+        ]
+      }
     }
   ]
 }

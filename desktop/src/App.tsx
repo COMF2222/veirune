@@ -29,6 +29,7 @@ import { ShareButton, ShareNotice } from './ShareButton'
 import { ChatListenSync } from './ChatListenSync'
 import { DiscordPresenceSync } from './DiscordPresence'
 import { ChatSidebarButton, FastcloudShareDialog, MessagesPage } from './ChatPages'
+import { useChat } from './chatStore'
 import { ServerOperations } from './ServerOperations'
 import { ArtistCredits } from './ArtistCredits'
 import { ArtistPage, CatalogPage, LibraryExtra, LibraryOverview, PlaylistPage, RepostsPage, TrackComments, TrackCreatorTools } from './ExtraPages'
@@ -1094,6 +1095,15 @@ function PlayerBar({ wallpaperUrl, soundOpen, setSoundOpen, hideBar }: { wallpap
 
 export default function App() {
   const queryClient = useQueryClient()
+  useEffect(() => {
+    if (api.preview) return
+    const check = () => {
+      void api.takePendingInvite().then(code => { if (code) { useChat.getState().setInviteCode(code); useApp.getState().setPage('messages') } }).catch(() => {})
+    }
+    check()
+    const timer = window.setInterval(check, 1500)
+    return () => window.clearInterval(timer)
+  }, [])
   useEffect(() => {
     const suppressNativeMenu = (event: MouseEvent) => {
       const target = event.target as HTMLElement | null

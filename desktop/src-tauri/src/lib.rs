@@ -95,6 +95,7 @@ struct AppState {
     presence: discord::Presence,
     spotify: Arc<spotify::Import>,
     pending_link: Mutex<Option<String>>,
+    pending_invite: Mutex<Option<String>>,
     demo_reposted_tracks: Mutex<std::collections::HashSet<u64>>,
     demo_reposted_playlists: Mutex<std::collections::HashSet<u64>>,
     demo_liked_playlists: Mutex<std::collections::HashSet<u64>>,
@@ -680,6 +681,11 @@ impl AppState {
                     .skip(1)
                     .find(|argument| link::parse(argument).is_ok()),
             ),
+            pending_invite: Mutex::new(
+                std::env::args()
+                    .skip(1)
+                    .find_map(|argument| parse_invite_link(&argument)),
+            ),
             demo_reposted_tracks: Mutex::new(std::collections::HashSet::new()),
             demo_reposted_playlists: Mutex::new(std::collections::HashSet::new()),
             demo_liked_playlists: Mutex::new(std::collections::HashSet::new()),
@@ -801,6 +807,26 @@ fn my_profile(state: tauri::State<'_, AppState>) -> Data<Me> {
 #[tauri::command]
 fn take_pending_link(state: tauri::State<'_, AppState>) -> Option<String> {
     state.pending_link.lock().take()
+}
+
+fn parse_invite_link(raw: &str) -> Option<String> {
+    let rest = raw.trim().strip_prefix("veirune://join/")?;
+    let code = rest.split(['?', '/', '#']).next()?.trim().to_ascii_uppercase();
+    (code.len() == 10 && code.bytes().all(|ch| ch.is_ascii_hexdigit())).then_some(code)
+}
+
+#[tauri::command]
+fn take_pending_invite(state: tauri::State<'_, AppState>) -> Option<String> {
+    state.pending_invite.lock().take()
+}
+
+#[cfg(test)]
+#[test]
+fn invite_deep_links_are_validated_and_normalized() {
+    assert_eq!(parse_invite_link("veirune://join/a1b2c3d4e5"), Some("A1B2C3D4E5".into()));
+    assert_eq!(parse_invite_link("veirune://join/A1B2C3D4E5?from=chat"), Some("A1B2C3D4E5".into()));
+    assert_eq!(parse_invite_link("veirune://join/../../admin"), None);
+    assert_eq!(parse_invite_link("https://soundcloud.com/a/b"), None);
 }
 
 fn queue_snapshot(queue: &[Track], revision: u64, known_revision: Option<u64>) -> Option<Vec<Track>> {
@@ -3920,6 +3946,11 @@ pub fn run() {
                         *state.pending_link.lock() = Some(link.clone());
                     }
                 }
+                if let Some(invite) = arguments.iter().skip(1).find_map(|argument| parse_invite_link(argument)) {
+                    if let Some(state) = app.try_state::<AppState>() {
+                        *state.pending_invite.lock() = Some(invite);
+                    }
+                }
                 show_window(app);
             },
         ))
@@ -3972,6 +4003,25 @@ pub fn run() {
                 }
             });
             app.manage(AppState::new()?);
+            {
+                use tauri_plugin_deep_link::DeepLinkExt;
+                if let Some(state) = app.try_state::<AppState>() {
+                    if let Ok(Some(urls)) = app.deep_link().get_current() {
+                        if let Some(invite) = urls.into_iter().find_map(|url| parse_invite_link(url.as_str())) {
+                            *state.pending_invite.lock() = Some(invite);
+                        }
+                    }
+                }
+                let handle = app.handle().clone();
+                app.deep_link().on_open_url(move |event| {
+                    if let Some(state) = handle.try_state::<AppState>() {
+                        if let Some(invite) = event.urls().into_iter().find_map(|url| parse_invite_link(url.as_str())) {
+                            *state.pending_invite.lock() = Some(invite);
+                        }
+                    }
+                    show_window(&handle);
+                });
+            }
             {
                 let playback_url = tauri::WebviewUrl::App(std::path::PathBuf::from("playback.html"));
                 let mut builder = tauri::WebviewWindowBuilder::new(app, "playback", playback_url)
@@ -4171,6 +4221,7 @@ pub fn run() {
             connection,
             my_profile,
             take_pending_link,
+            take_pending_invite,
             player_state,
             web_playback_state,
             web_playback_report,

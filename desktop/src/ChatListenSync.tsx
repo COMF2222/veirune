@@ -4,6 +4,8 @@ import { api } from './api'
 import { useChat } from './chatStore'
 import type { ChatListenState } from './chatTypes'
 import type { Track } from './types'
+import { applyLocalPlayback, saveRoomCache } from './chatRoomState'
+import { queueRoomAction, roomQueryOptions } from './chatRoomSync'
 
 async function resolveListenTrack(trackId: number): Promise<Track | null> {
   for (let attempt = 0; attempt < 24; attempt++) {
@@ -13,6 +15,12 @@ async function resolveListenTrack(trackId: number): Promise<Track | null> {
     await new Promise(resolve => setTimeout(resolve, 250))
   }
   return null
+}
+
+function roomPosition(room: ChatListenState, now = Date.now()) {
+  const duration = Math.max(0, room.current?.durationMs || 0)
+  const position = Math.max(0, room.positionMs) + (room.isPlaying ? Math.max(0, now - room.serverNow) : 0)
+  return duration > 0 ? Math.min(position, duration) : position
 }
 
 // Keeps the shared listening room attached to the local player on every page.
@@ -26,13 +34,7 @@ export function ChatListenSync() {
   const ignoreLocalUntil = useRef(0)
   const localTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  const listen = useQuery({
-    queryKey: ['chat', ownerId, 'listen', groupId],
-    queryFn: () => api.chat<ChatListenState>('listen_state', { groupId }),
-    enabled: ownerId > 0 && groupId != null,
-    retry: false,
-    refetchInterval: query => query.state.error ? false : document.visibilityState === 'visible' ? 1500 : false,
-  })
+  const listen = useQuery({ ...roomQueryOptions(ownerId, groupId ?? 0), enabled: ownerId > 0 && groupId != null })
   const state = listen.data
   const localPlayer = useQuery({
     queryKey: ['player'],
@@ -66,6 +68,7 @@ export function ChatListenSync() {
           if (localTimer.current) { clearTimeout(localTimer.current); localTimer.current = null }
           ignoreLocalUntil.current = Date.now() + 2200
           try {
+            const position = Math.round(roomPosition(room))
             if (!room.current) {
               const player = await api.player()
               if (room.isPlaying === false && player.isPlaying) await api.transport('pause')
@@ -78,12 +81,13 @@ export function ChatListenSync() {
             const localId = player.current != null ? player.queue[player.current]?.id : null
             if (localId !== track.id) {
               await api.play([track], 0)
-              if (room.positionMs > 0) await api.transport('seek', room.positionMs)
+              if (position > 0) await api.transport('seek', position)
               if (!room.isPlaying) await api.transport('pause')
             } else {
-              if (Math.abs((player.positionMs || 0) - room.positionMs) > 700) await api.transport('seek', room.positionMs)
+              if (Math.abs((player.positionMs || 0) - position) > 700) await api.transport('seek', position)
               await api.transport(room.isPlaying ? 'play' : 'pause')
             }
+            ignoreLocalUntil.current = Date.now() + 1800
             await queryClient.invalidateQueries({ queryKey: ['player'] })
           } catch {
             if (applied.current.revision === room.revision) applied.current.revision = -1
@@ -114,7 +118,21 @@ export function ChatListenSync() {
       ignoreLocalUntil.current = Date.now() + 2200
       void api.chat('listen_action', { groupId, action: syncAction })
         .then(() => queryClient.invalidateQueries({ queryKey: ['chat', ownerId, 'listen', groupId] }))
-        .catch(() => {})
+        .catch((cause) => {
+          const code = String(cause instanceof Error ? cause.message : cause)
+          if (['network', 'invalid_response', 'upstream'].includes(code)) {
+            queueRoomAction(groupId, 'listen_action', { groupId, action: syncAction })
+            const optimistic = applyLocalPlayback(latest, syncAction, Date.now())
+            saveRoomCache(groupId, optimistic)
+            queryClient.setQueryData(['chat', ownerId, 'listen', groupId], optimistic)
+            queryClient.invalidateQueries({ queryKey: ['player'] })
+          } else {
+            // Host-only playback or a rejected control: snap the local player back.
+            ignoreLocalUntil.current = 0
+            applied.current = { groupId, revision: -1 }
+            void queryClient.invalidateQueries({ queryKey: ['chat', ownerId, 'listen', groupId] })
+          }
+        })
     }, 900)
     return clear
   }, [groupId, ownerId, state?.current?.id, roomTrackId, roomPlaying, localIsPlaying, localTrackId, localLoading, queryClient])

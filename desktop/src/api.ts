@@ -167,6 +167,7 @@ export const api = {
   },
   myProfile: () => preview ? Promise.resolve<Data<Me>>({ status: 'ready', data: { id: 1, username: 'SoundCloud Demo', followers_count: 0 } }) : cachedLibraryData('profile', () => invoke<Data<Me>>('my_profile')),
   takePendingLink: () => preview ? Promise.resolve<string | null>(null) : invoke<string | null>('take_pending_link'),
+  takePendingInvite: () => preview ? Promise.resolve<string | null>(null) : invoke<string | null>('take_pending_invite'),
   player: () => {
     if (!preview) return playerState()
     if (previewSleepUntil !== null && previewSleepUntil <= Date.now()) { previewPlayer.isPlaying = false; previewSleepUntil = null }
