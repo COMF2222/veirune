@@ -1151,6 +1151,27 @@
           "The chat music picker shows all likes, uploads and playlists instead of the first 100 tracks, and searches both the selected source and all of SoundCloud."
         ]
       }
+    },
+    {
+      "version": "1.1.1",
+      "ru": {
+        "title": "Обновлённая комната и выбор музыки",
+        "changes": [
+          "Панель совместного прослушивания переработана: плеер вынесен в отдельную карточку, очередь стала аккуратнее, голосование и лайки — понятнее, а реакции и комментарии компактнее.",
+          "Второстепенные действия комнаты собраны в меню «Ещё»: сохранение в плейлист, история, общий вкус и управление ведущим.",
+          "Модальные окна комнаты получили единый стиль и стали просторнее; выбор музыки теперь открывается в большом окне с вкладками, поиском и понятными кнопками «В очередь».",
+          "Кнопки входа по коду и создания группы в списке чатов выровнены и получили подписи."
+        ]
+      },
+      "en": {
+        "title": "Refreshed room and music picker",
+        "changes": [
+          "Reworked the shared listening panel: the player lives in its own card, the queue is cleaner, voting and likes are clearer, and reactions and comments are more compact.",
+          "Secondary room actions now live in the More menu: save to playlist, history, group taste and host controls.",
+          "Room dialogs share a consistent, roomier style; the music picker is now a large window with tabs, search and clear Add to queue buttons.",
+          "Invite-code and new-group buttons in the chat list are aligned and clearly labelled."
+        ]
+      }
     }
   ]
 }
