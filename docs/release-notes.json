@@ -1172,6 +1172,23 @@
           "Invite-code and new-group buttons in the chat list are aligned and clearly labelled."
         ]
       }
+    },
+    {
+      "version": "1.1.2",
+      "ru": {
+        "title": "Воспроизведение без второго окна",
+        "changes": [
+          "При запуске треков SoundCloud Go в Alt+Tab больше не появляется второе окно Veirune.",
+          "На Windows плеер теперь запрашивает только звук, чтобы при запуске трека не гас экран."
+        ]
+      },
+      "en": {
+        "title": "Playback in a single window",
+        "changes": [
+          "Playing SoundCloud Go tracks no longer adds a second Veirune window to Alt+Tab.",
+          "On Windows, the player now requests audio only to prevent the screen from going black when a track starts."
+        ]
+      }
     }
   ]
 }

@@ -88,6 +88,7 @@ struct AppState {
     rt: tokio::runtime::Runtime,
     client: Arc<api::ApiClient>,
     player: Option<Arc<Player>>,
+    web_playback_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
     store: Store,
     session: Arc<Mutex<Option<Arc<auth::Session>>>>,
     settings: Arc<Mutex<config::Settings>>,
@@ -661,6 +662,7 @@ impl AppState {
             });
         }
         let app = Self {
+            web_playback_task: Mutex::new(None),
             queue_wave_history: Mutex::new(std::collections::VecDeque::new()),
             personal,
             rt,
@@ -852,8 +854,34 @@ fn shared_catalogue_lists_keep_the_json_array_contract() {
 }
 
 #[tauri::command]
-fn web_playback_state(state: tauri::State<'_, AppState>) -> Option<player::WebPlaybackView> {
-    state.player.as_ref().and_then(|player| player.web_view())
+fn watch_web_playback(
+    state: tauri::State<'_, AppState>,
+    updates: tauri::ipc::Channel<Option<player::WebPlaybackView>>,
+) {
+    let Some(player) = state.player.clone() else { return };
+    // A reload replaces the old renderer. Drive controls from the native runtime
+    // so that minimizing to the tray cannot throttle a JavaScript polling timer.
+    let mut task = state.web_playback_task.lock();
+    if let Some(previous) = task.take() {
+        previous.abort();
+    }
+    *task = Some(state.rt.spawn(async move {
+        let mut last = None;
+        loop {
+            let view = player.web_is_active().then(|| player.web_view()).flatten();
+            // The source is immutable within one generation.
+            let controls = view.as_ref().map(|v| {
+                (v.generation, v.playing, v.volume, v.speed, v.seek_revision)
+            });
+            if controls != last {
+                if updates.send(view).is_err() {
+                    break;
+                }
+                last = controls;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    }));
 }
 
 #[tauri::command]
@@ -4022,30 +4050,6 @@ pub fn run() {
                     show_window(&handle);
                 });
             }
-            {
-                let playback_url = tauri::WebviewUrl::App(std::path::PathBuf::from("playback.html"));
-                let mut builder = tauri::WebviewWindowBuilder::new(app, "playback", playback_url)
-                    .title("Veirune Playback")
-                    .visible(false)
-                    .shadow(false)
-                    .decorations(false)
-                    .skip_taskbar(true)
-                    .focused(false)
-                    .focusable(false)
-                    .resizable(false)
-                    .inner_size(320.0, 240.0);
-                #[cfg(windows)]
-                {
-                    let data_dir = app.path().app_local_data_dir()?.join("playback-webview");
-                    std::fs::create_dir_all(&data_dir)?;
-                    builder = builder
-                        .additional_browser_args("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion,IntensiveWakeUpThrottling --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --disable-background-media-suspend --autoplay-policy=no-user-gesture-required")
-                        .data_directory(data_dir);
-                }
-                if let Err(error) = builder.build() {
-                    log::warn!("Could not create playback webview: {error}");
-                }
-            }
             // Only this generated artwork directory is exposed, not the
             // account database, credentials, audio cache or arbitrary files.
             app.asset_protocol_scope().allow_directory(app.state::<AppState>().image_cache.directory(), false)?;
@@ -4223,7 +4227,7 @@ pub fn run() {
             take_pending_link,
             take_pending_invite,
             player_state,
-            web_playback_state,
+            watch_web_playback,
             web_playback_report,
             discord_presence_status,
             set_discord_lyric,

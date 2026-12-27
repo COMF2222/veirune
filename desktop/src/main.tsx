@@ -5,12 +5,14 @@ import App from './App'
 import { WindowControls } from './WindowControls'
 import { UpdateProvider } from './Updater'
 import { onLibraryUpdate } from './libraryCache'
+import { startWebPlayback } from './playback'
 import './style.css'
 import './features.css'
 import './theme.css'
 import './community.css'
 import './redesign.css'
 
+startWebPlayback()
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 800, refetchOnWindowFocus: false } } })
 onLibraryUpdate((key, value, accountChanged) => {
   if (accountChanged) queryClient.removeQueries({ predicate: query => ['server-session', 'my-profile', 'tracks', 'playlists', 'approval-users', 'approval-settings', 'approval-media', 'server-operations', 'personal-collections', 'listening-statistics', 'leaderboard', 'smart-playlist'].includes(String(query.queryKey[0])) })

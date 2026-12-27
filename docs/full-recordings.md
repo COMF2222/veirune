@@ -16,9 +16,11 @@ incomplete media playlists are rejected. An unavailable track is skipped;
 there is no new per-track retry loop and no preview presented as a full song.
 
 Only broker-relative, four-hour playback capabilities reach the renderer.
-Windows and Linux use Hls.js and the system WebView CDM in a hidden helper
-webview (never shown, focusable or listed in the taskbar), so protected playback
-cannot blank the visible interface. Android uses Widevine in its existing
+Desktop uses Hls.js and the system WebView CDM with an audio element in the
+main window. The native player sends control changes through a Tauri channel,
+including while minimized. Windows requests audio capabilities only, with AAC
+as the default for playlists that omit codec information. Check monitor output,
+Alt+Tab and tray playback on real hardware. Android uses Widevine in its existing
 MediaSessionService. macOS selects the CBC rendition and SoundCloud's FairPlay
 certificate/SPC/CKC envelope. It still needs real Mac playback verification; a
 Windows WebView2 result does not prove WKWebView/FairPlay compatibility. The

@@ -1,5 +1,6 @@
-import { convertFileSrc, invoke } from '@tauri-apps/api/core'
+import { Channel, convertFileSrc, invoke, isTauri } from '@tauri-apps/api/core'
 import type Hls from 'hls.js'
+import type { MediaKeyFunc } from 'hls.js'
 import type { WebPlaybackView } from './types'
 import { licenseChallenge, licenseResponse } from './webDrm'
 
@@ -9,14 +10,25 @@ type ActiveSession = {
   dispose: () => void
 }
 
+const windows = /Windows/i.test(navigator.userAgent)
+const aac = 'audio/mp4; codecs="mp4a.40.2"'
+
+// Hls.js assumes AVC video for a media playlist without a CODECS attribute.
+// This player only handles audio. Keep the CDM's session and license settings.
+const requestAudioAccess: MediaKeyFunc = async (system, configurations) =>
+  navigator.requestMediaKeySystemAccess(system, configurations.map(config => ({
+    ...config,
+    videoCapabilities: [],
+    audioCapabilities: config.audioCapabilities?.length ? config.audioCapabilities : [{ contentType: aac }],
+  })))
+
 let active: ActiveSession | null = null
 
 function createSession(initial: WebPlaybackView): ActiveSession {
   const generation = initial.generation
-  const audio = document.createElement('audio')
+  // Keep the audio element alive through the session without a rendered surface.
+  const audio = new Audio()
   audio.preload = 'auto'
-  audio.style.cssText = 'position:fixed;width:1px;height:1px;left:-9999px;top:-9999px;opacity:0;pointer-events:none;'
-  document.body.append(audio)
 
   let hls: Hls | null = null
   let disposed = false
@@ -46,7 +58,7 @@ function createSession(initial: WebPlaybackView): ActiveSession {
   }
   const applyVolume = (view: WebPlaybackView) => {
     latestView = view
-    if (disposed || view.generation !== generation) return
+    if (disposed || terminal || view.generation !== generation) return
     audio.volume = Math.max(0, Math.min(1, view.volume))
     audio.playbackRate = Math.max(.5, Math.min(2, view.speed))
     if (audio.readyState >= 1 && seekRevision !== view.seekRevision) {
@@ -87,7 +99,7 @@ function createSession(initial: WebPlaybackView): ActiveSession {
 
   void import('hls.js').then(({ default: HlsPlayer }) => {
     if (disposed || latestView.generation !== generation) return
-    if (!HlsPlayer.isSupported()) {
+    if (windows ? !HlsPlayer.isMSESupported() || !MediaSource.isTypeSupported(aac) : !HlsPlayer.isSupported()) {
       fail()
       return
     }
@@ -99,6 +111,7 @@ function createSession(initial: WebPlaybackView): ActiveSession {
     hls = new HlsPlayer({
       enableWorker: false,
       emeEnabled: Object.keys(licenses).length > 0,
+      ...(windows ? { requestMediaKeySystemAccessFunc: requestAudioAccess } : {}),
       drmSystems,
       maxBufferLength: 20,
       maxMaxBufferLength: 30,
@@ -132,31 +145,27 @@ function createSession(initial: WebPlaybackView): ActiveSession {
       hls?.destroy()
       audio.removeAttribute('src')
       audio.load()
-      audio.remove()
     },
   }
 }
 
-async function poll() {
-  try {
-    const view = await invoke<WebPlaybackView | null>('web_playback_state')
-    if (!view) {
-      if (active) {
-        active.dispose()
-        active = null
-      }
-      return
-    }
-    if (!active || active.generation !== view.generation) {
-      active?.dispose()
-      active = createSession(view)
-    }
-    active.apply(view)
-  } catch {
-    /* The player state is available during normal playback only. */
-  } finally {
-    window.setTimeout(() => void poll(), 200)
+function applyPlayback(view: WebPlaybackView | null) {
+  if (active && active.generation !== view?.generation) {
+    active.dispose()
+    active = null
   }
+  if (!view) return
+  active ??= createSession(view)
+  active.apply(view)
 }
 
-void poll()
+// Start once outside React so StrictMode, navigation and mini-player changes
+// cannot create a second audio session.
+export function startWebPlayback() {
+  if (!isTauri()) return
+  const updates = new Channel<WebPlaybackView | null>(applyPlayback)
+  void invoke('watch_web_playback', { updates }).catch(() => {
+    console.error('Could not subscribe to the native audio player')
+  })
+  window.addEventListener('pagehide', () => applyPlayback(null), { once: true })
+}
