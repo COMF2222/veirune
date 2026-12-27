@@ -1,3 +1,4 @@
+import { StyledName } from './Studio'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronDown } from 'lucide-react'
@@ -37,7 +38,7 @@ export function ArtistCredits({ track, className, title, onNavigate, english = f
     setOpen(true)
   }
   return <span className="artist-credit-control">
-    <button ref={trigger} className={className} title={title || credit} aria-haspopup={names.length > 1 ? 'menu' : undefined} aria-expanded={names.length > 1 ? open : undefined} aria-label={names.length > 1 ? `${english ? 'Choose artist' : 'Выбрать исполнителя'}: ${credit}` : undefined} onClick={toggle}>{credit}{names.length > 1 && <ChevronDown className="artist-credit-chevron" size={13} aria-hidden="true" />}</button>
+    <button ref={trigger} className={className} title={title || credit} aria-haspopup={names.length > 1 ? 'menu' : undefined} aria-expanded={names.length > 1 ? open : undefined} aria-label={names.length > 1 ? `${english ? 'Choose artist' : 'Выбрать исполнителя'}: ${credit}` : undefined} onClick={toggle}><StyledName name={credit} id={track.user && sameArtistName(credit,track.user.username)?track.user.id:undefined}/>{names.length > 1 && <ChevronDown className="artist-credit-chevron" size={13} aria-hidden="true" />}</button>
     {open && createPortal(<div ref={menu} className="artist-credit-menu" role="menu" aria-label={english ? 'Artists on this track' : 'Исполнители трека'} style={{ top: position.top, left: position.left }} onKeyDown={event => { if (event.key === 'Escape') { setOpen(false); trigger.current?.focus() } }}><span className="artist-credit-menu-label">{english ? 'Artists on this track' : 'Исполнители трека'}</span>{names.map(name => <button key={name} role="menuitem" onClick={() => navigate(name)}>{name}</button>)}{track.user?.id && !names.some(name => sameArtistName(name, track.user!.username)) && <button className="artist-credit-uploader" role="menuitem" onClick={() => navigate(track.user!.username)}>{english ? 'Uploader' : 'Загрузил'}: {track.user.username}</button>}</div>, document.body)}
   </span>
 }

@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { create } from 'zustand'
 import {
-  Ban, Check, Copy, Disc3, Download, Heart, ImageDown, Link2, ListChecks,
+  Ban, Search, Copy, Disc3, Download, Heart, ImageDown, Link2, ListChecks,
   ListEnd, ListPlus, ListVideo, MoreHorizontal, Music2, Plus, Repeat2,
   Send, Sparkles, ThumbsDown, UserRound,
 } from 'lucide-react'
@@ -97,11 +97,19 @@ export function TrackActionMenu({
     queryFn: () => api.tracks('reposts'),
     enabled: open,
   })
-  const { data: ownPlaylists } = useQuery({
+  const { data: ownPlaylists, isError: playlistError } = useQuery({
     queryKey: ['playlists', 'mine'],
     queryFn: () => api.playlists('mine'),
     enabled: open && playlistOpen,
+    refetchInterval: query => query.state.data?.status === 'loading' ? 500 : false,
   })
+  const playlistFilter = newPlaylist.trim().toLowerCase()
+  const matchingLists = ownPlaylists?.status === 'ready'
+    ? ownPlaylists.data.filter(list => list.title.toLowerCase().includes(playlistFilter)) : []
+  const exactList = matchingLists.find(list => list.title.trim().toLowerCase() === playlistFilter)
+  useEffect(() => {
+    if (!playlistOpen || !open) setNewPlaylist('')
+  }, [open, playlistOpen])
   const { data: offlineTracks = [] } = useQuery({
     queryKey: ['offline-tracks'],
     queryFn: api.offlineTracks,
@@ -211,7 +219,7 @@ export function TrackActionMenu({
 
   const toggleLike = () =>
     run(async () => {
-      await api.setLiked(track.id, !isLiked)
+      await api.setLiked(track.id, !isLiked, track.title)
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['settings'] }),
         queryClient.invalidateQueries({ queryKey: ['tracks', 'likes'] }),
@@ -224,7 +232,7 @@ export function TrackActionMenu({
       const added = useSuperlikes.getState().toggleSuperlike(track)
       if (added && !isLiked) {
         try {
-          await api.setLiked(track.id, true)
+          await api.setLiked(track.id, true, track.title)
           await Promise.all([
             queryClient.invalidateQueries({ queryKey: ['settings'] }),
             queryClient.invalidateQueries({ queryKey: ['tracks', 'likes'] }),
@@ -387,28 +395,35 @@ export function TrackActionMenu({
               </button>
               {playlistOpen && (
                 <div className="v-track-menu-sub">
-                  {ownPlaylists?.status === 'ready' &&
-                    ownPlaylists.data.map(list => (
-                      <button key={list.id} type="button" onClick={() => void addToPlaylist(list.id)}>
-                        <Plus size={13} />
-                        <span>{list.title}</span>
-                      </button>
-                    ))}
-                  <form
-                    onSubmit={event => {
-                      event.preventDefault()
-                      if (newPlaylist.trim()) void addToPlaylist()
-                    }}
-                  >
-                    <input
+                  <label className="v-list-search">
+                    <Search size={14} />
+                    <input type="search" autoFocus maxLength={100}
                       value={newPlaylist}
-                      placeholder={t('Новый плейлист…', 'New playlist…')}
+                      aria-label={t('Найти или создать плейлист', 'Find or create a playlist')}
+                      placeholder={t('Найти или создать…', 'Find or create…')}
                       onChange={event => setNewPlaylist(event.target.value)}
+                      onKeyDown={event => {
+                        if (event.key === 'Enter' && !event.nativeEvent.isComposing && playlistFilter && exactList && !busy) {
+                          event.preventDefault()
+                          void addToPlaylist(exactList.id)
+                        }
+                      }}
                     />
-                    <button type="submit" disabled={!newPlaylist.trim()}>
-                      <Check size={14} />
-                    </button>
-                  </form>
+                  </label>
+                  <div className="v-list-results">
+                    {playlistError || ownPlaylists?.status === 'failed' || ownPlaylists?.status === 'unavailable'
+                      ? <small role="alert">{t('Плейлисты недоступны', 'Playlists unavailable')}</small>
+                      : ownPlaylists?.status !== 'ready' ? <small role="status">{t('Загрузка…', 'Loading…')}</small>
+                      : matchingLists.map(list => (
+                        <button key={list.id} type="button" disabled={busy} title={list.title} onClick={() => void addToPlaylist(list.id)}>
+                          <Plus size={13} /><span>{list.title}</span>
+                        </button>
+                      ))}
+                  </div>
+                  {playlistFilter && !exactList && ownPlaylists?.status === 'ready' &&
+                    <button className="v-list-create" type="button" disabled={busy} onClick={() => void addToPlaylist()}>
+                      <ListPlus size={15} /><span>{t('Создать', 'Create')} «{newPlaylist.trim()}»</span>
+                    </button>}
                 </div>
               )}
               <button
@@ -477,7 +492,7 @@ export function TrackActionMenu({
                 disabled={repostedTracks?.status !== 'ready'}
                 onClick={() =>
                   void run(async () => {
-                    await api.repost('track', track.id, !isReposted)
+                    await api.repost('track', track.id, !isReposted, track.title)
                     await queryClient.invalidateQueries({ queryKey: ['tracks', 'reposts'] })
                   })
                 }

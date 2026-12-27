@@ -27,21 +27,12 @@ jobs:
             arch: x64
             cache: release-windows-x64
             target: ''
-          - runner: macos-15
-            arch: aarch64
-            cache: release-macos-aarch64
-            target: aarch64-apple-darwin
-          - runner: macos-15-intel
-            arch: x86_64
-            cache: release-macos-x86_64
-            target: x86_64-apple-darwin
     runs-on: ${{ matrix.runner }}
     concurrency:
       group: release-cache-${{ matrix.arch }}
       cancel-in-progress: true
     env:
       CARGO_TERM_COLOR: always
-      MACOSX_DEPLOYMENT_TARGET: '13.0'
     steps:
       - uses: actions/checkout@v7
         with:

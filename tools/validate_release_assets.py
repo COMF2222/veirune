@@ -1,4 +1,4 @@
-"""Require signed Windows and macOS updates and both Linux installers before publishing."""
+"""Require signed Windows updates and both Linux installers before publishing."""
 from release_brand import asset_prefix
 import json
 from pathlib import Path
@@ -11,9 +11,6 @@ ROOT = Path(__file__).resolve().parent.parent
 def validate(dist, version):
     signed = [f"{asset_prefix(version)}_{version}_x64-{kind}.exe" for kind in ("setup", "update")]
     installers = []
-    for arch in ("aarch64", "x86_64"):
-        installers.append(f"{asset_prefix(version)}_{version}_macos-{arch}.dmg")
-        signed.extend(f"{asset_prefix(version)}_{version}_macos-{arch}-{kind}.app.tar.gz" for kind in ("setup", "update"))
     # Linux packages are built by their own workflow and cannot be attached
     # later without editing a published release, so they gate publication too.
     installers.extend(f"{asset_prefix(version)}_{version}_linux-x86_64{suffix}" for suffix in (".deb", ".AppImage"))
@@ -31,7 +28,7 @@ def main():
     version = json.loads((ROOT / "desktop/src-tauri/tauri.conf.json").read_text(encoding="utf-8"))["version"]
     # Validation reads the same paths that actions/download-artifact populates.
     validate(ROOT / "desktop/release", version)
-    print("Windows, Apple Silicon, Intel and Linux installers and update signatures verified")
+    print("Windows and Linux installers and update signatures verified")
 
 
 if __name__ == "__main__":

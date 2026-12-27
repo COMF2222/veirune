@@ -131,18 +131,55 @@ export function BackupSettings({ english }: { english: boolean }) {
   </section>
 }
 
+function CurveSample({ curve }: { curve: Settings['crossfade_curve'] }) {
+  const path = curve === 'smooth' ? 'M2 21 C32 21 24 3 54 3'
+    : curve === 'equal_power' ? 'M2 21 C20 7 36 3 54 3' : 'M2 21 L54 3'
+  return <svg viewBox="0 0 56 24" fill="none" stroke="currentColor" strokeWidth="2.25" strokeLinecap="round" aria-hidden="true">
+    <path d={path} transform="translate(56 0) scale(-1 1)" opacity=".42" />
+    <path d={path} />
+  </svg>
+}
+
+export function LayoutOptions({ settings, update }: { settings: Settings; update: (key: string, value: unknown) => Promise<void> }) {
+  const t = (ru: string, en: string) => settings.language === 'English' ? en : ru
+  return <section className="settings-card">
+    <h3>{t('Макет','Layout')}</h3>
+    <div className="settings-field-block">
+      <strong>{t('Полоса перемотки', 'Seek bar')}</strong>
+      <div className="v-player-choices" role="group" aria-label={t('Полоса перемотки', 'Seek bar')}>
+        {(['auto', 'wave', 'line'] as const).map(style => (
+          <button type="button" key={style} aria-pressed={(settings.seek_style ?? 'auto') === style} onClick={() => void update('seek_style', style)}>
+            <svg viewBox="0 0 56 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true">
+              {style !== 'line' && <path d="M3 10v4m5-9v14m5-11v8m5-13v18m5-12v6m5-9v12" />}
+              {style === 'wave' ? <path opacity=".45" d="M33 8v8m5-13v18m5-15v12m5-9v6m5-4v2" /> : <path opacity=".45" d="M34 12h19" />}
+              {style === 'line' && <><path d="M3 12h28" /><circle cx="31" cy="12" r="3" fill="currentColor" /></>}
+            </svg>
+            {style === 'auto' ? t('Авто', 'Auto') : style === 'wave' ? t('Волна', 'Waveform') : t('Линия', 'Line')}
+          </button>
+        ))}
+      </div>
+    </div>
+  </section>
+}
+
 export function PlaybackOptions({ settings, update }: { settings: Settings; update: (key: string, value: unknown) => Promise<void> }) {
   const t = (ru: string, en: string) => settings.language === 'English' ? en : ru
   return <section className="settings-card">
     <h3>{t('Громкость и переходы', 'Loudness & transitions')}</h3>
-    <p className="muted">{t('Баланс громкости и плавность перехода между треками.', 'Volume balance and smooth transitions between tracks.')}</p>
     <label className="setting-row"><span><strong>{t('Выравнивание громкости', 'Volume normalization')}</strong><small>{t('Сглаживает разницу в громкости между треками.', 'Balances the volume between tracks.')}</small></span><input type="checkbox" checked={settings.normalization} onChange={event => void update('normalization', event.target.checked)} /></label>
     <div className="settings-field-block">
       <div className="settings-field-head"><strong>{t('Плавный переход', 'Crossfade')}</strong></div>
       <div className="settings-segmented settings-segmented-wrap" role="group" aria-label={t('Плавный переход', 'Crossfade')}>
         {[0, 2000, 4000, 6000, 8000].map(ms => <button key={ms} type="button" className={settings.crossfade_ms === ms ? 'active' : ''} aria-pressed={settings.crossfade_ms === ms} onClick={() => void update('crossfade_ms', ms)}>{ms ? `${ms / 1000} ${t('сек', 'sec')}` : t('Выкл', 'Off')}</button>)}
       </div>
-      <p id="crossfade-description" className="settings-field-hint">{t('Плавно смешивает конец одного трека с началом следующего.', 'Smoothly blends the end of one track into the next.')}</p>
+      {settings.crossfade_ms > 0 && <div className="v-player-choices" role="group" aria-label={t('Кривая перехода', 'Crossfade curve')}>
+        {(['linear', 'smooth', 'equal_power'] as const).map(curve => (
+          <button key={curve} type="button" aria-pressed={(settings.crossfade_curve ?? 'linear') === curve} onClick={() => void update('crossfade_curve', curve)}>
+            <CurveSample curve={curve} />
+            {curve === 'linear' ? t('Линейный', 'Linear') : curve === 'smooth' ? t('Мягкий', 'Smooth') : t('Равная мощность', 'Equal power')}
+          </button>
+        ))}
+      </div>}
     </div>
     <label className="setting-row"><span><strong>{t('Без пауз между треками', 'Gapless playback')}</strong><small>{t('Убирает паузы между треками.', 'Removes pauses between tracks.')}</small></span><input type="checkbox" checked={settings.gapless} onChange={event => void update('gapless', event.target.checked)} /></label>
   </section>

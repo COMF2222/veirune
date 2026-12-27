@@ -3,12 +3,12 @@ import { iconRequest, supportsSystemIcon } from './iconBridge'
 import './appIcons.css'
 
 type State = { selected: number; supported: boolean; note?: string | null }
-const labels = [["Течение", "Flow"], ["Вектор", "Vector"], ["Импульс", "Pulse"], ["Баланс", "Balance"], ["Веер", "Fan"], ["Ритм", "Rhythm"], ["Искра", "Spark"], ["Орбита", "Orbit"], ["Луна", "Moon"], ["Контур", "Contour"], ["Лента", "Ribbon"], ["Поток", "Stream"]]
+const labels = [["Течение", "Flow"], ["Вектор", "Vector"], ["Импульс", "Pulse"], ["Баланс", "Balance"], ["Веер", "Fan"], ["Ритм", "Rhythm"], ["Искра", "Spark"], ["Орбита", "Orbit"], ["Луна", "Moon"], ["Контур", "Contour"], ["Лента", "Ribbon"], ["Поток", "Stream"], ["Иней", "Frost"], ["Полярная ночь", "Polar Night"]]
 let state: State = { selected: 9, supported: supportsSystemIcon }
 let loaded = false
 const listeners = new Set<() => void>()
 function publish(value: State) {
-  if (!Number.isInteger(value.selected) || value.selected < 1 || value.selected > 12) throw new Error('Invalid app icon')
+  if (!Number.isInteger(value.selected) || value.selected < 1 || value.selected > labels.length) throw new Error('Invalid app icon')
   state = value
   for (const listener of listeners) listener()
 }

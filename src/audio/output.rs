@@ -73,6 +73,7 @@ fn write_stereo_frame(frame: &mut [f32], left: f32, right: f32) {
 /// Shared playback state consumed by the cpal audio callback.
 pub struct OutputState {
     tail: Option<FadeTail>,
+    crossfade_curve: CrossfadeCurve,
     pub normalization: bool,
     recording_gain: f32,
     smooth_gain: f32,
@@ -113,6 +114,7 @@ pub struct OutputState {
 impl Default for OutputState {
     fn default() -> Self {
         Self {
+            crossfade_curve: CrossfadeCurve::default(),
             tail: None, normalization: false, recording_gain: 1.0, smooth_gain: 1.0, sleep_gain: 1.0,
             buffer: Vec::new(),
             pos_frames: 0.0,
@@ -132,7 +134,21 @@ impl Default for OutputState {
     }
 }
 
+use crate::config::CrossfadeCurve;
+
+fn fade_gains(curve: CrossfadeCurve, t: f32) -> (f32, f32) {
+    match curve {
+        CrossfadeCurve::Linear => (t, 1.0 - t),
+        CrossfadeCurve::Smooth => {
+            let gain = t * t * (3.0 - 2.0 * t);
+            (gain, 1.0 - gain)
+        }
+        CrossfadeCurve::EqualPower => (t * std::f32::consts::FRAC_PI_2).sin_cos(),
+    }
+}
+
 struct FadeTail {
+    curve: CrossfadeCurve,
     buffer: Vec<f32>, pos: f64, rate: u32, duration_frames: f64, elapsed_frames: f64, gain: f32,
 }
 
@@ -149,9 +165,16 @@ fn mixed_frame(state: &mut OutputState, device_rate: u32) -> (f32, f32) {
             let fraction = (tail.pos - index as f64) as f32;
             let old_l = tail.buffer[index*2] + (tail.buffer[(index+1)*2] - tail.buffer[index*2]) * fraction;
             let old_r = tail.buffer[index*2+1] + (tail.buffer[(index+1)*2+1] - tail.buffer[index*2+1]) * fraction;
-            // Complementary linear ramps avoid the +3 dB sum of identical
-            // signals produced by equal-power fades.
-            result = (result.0 * amount + old_l * tail.gain * (1.0-amount), result.1 * amount + old_r * tail.gain * (1.0-amount));
+            let (incoming, outgoing) = fade_gains(tail.curve, amount);
+            let left = result.0 * incoming + old_l * tail.gain * outgoing;
+            let right = result.1 * incoming + old_r * tail.gain * outgoing;
+            // Keep stereo balance if two loud signals add up above full scale.
+            let peak = if tail.curve == CrossfadeCurve::EqualPower {
+                left.abs().max(right.abs()).max(1.0)
+            } else {
+                1.0
+            };
+            result = (left / peak, right / peak);
         }
         tail.pos += tail.rate as f64 / device_rate.max(1) as f64 * f64::from(state.playback_speed);
         tail.elapsed_frames += f64::from(state.playback_speed);
@@ -376,10 +399,13 @@ impl AudioOutput {
     /// to the incoming recording. Source rates are resampled independently.
     pub fn start_crossfade(&self, samples: Vec<f32>, rate: u32, fade_ms: u64) {
         let mut state = self.state.lock();
-        maybe_compact(&mut state);
         let frames = ((fade_ms * u64::from(state.source_rate)) / 1000) as usize;
-        let old = state.buffer[..state.buffer.len().min((frames + 2) * 2)].to_vec();
-        let tail = FadeTail { buffer: old, pos: state.pos_frames, rate: state.source_rate,
+        // Only retain unplayed audio, even when the last compaction was a while ago.
+        let start = (state.pos_frames as usize).min(state.buffer.len() / 2) * 2;
+        let end = (start + (frames + 2) * 2).min(state.buffer.len());
+        let old = state.buffer[start..end].to_vec();
+        let tail = FadeTail { buffer: old, pos: state.pos_frames.fract(), rate: state.source_rate,
+            curve: state.crossfade_curve,
             duration_frames: fade_ms as f64 * f64::from(self.device_sample_rate) / 1000.0,
             elapsed_frames: 0.0, gain: state.smooth_gain };
         state.recording_gain = super::level::recording_gain(&samples);
@@ -388,6 +414,10 @@ impl AudioOutput {
         state.tail = if fade_ms > 0 { Some(tail) } else { None };
         state.track_seq = state.track_seq.wrapping_add(1);
         self.cond.notify_all();
+    }
+
+    pub fn set_crossfade_curve(&self, curve: CrossfadeCurve) {
+        self.state.lock().crossfade_curve = curve;
     }
 
     pub fn set_normalization(&self, enabled: bool) { self.state.lock().normalization = enabled; }
@@ -583,6 +613,40 @@ fn next_frame(state: &mut OutputState, sr_ratio: f64) -> (f32, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn curves_have_expected_gains_and_endpoints() {
+        use CrossfadeCurve::*;
+        for curve in [Linear, Smooth, EqualPower] {
+            for step in 0..=100 {
+                let t = step as f32 / 100.0;
+                let (a, b) = fade_gains(curve, t);
+                assert!((a - fade_gains(curve, 1.0 - t).1).abs() < 1e-6);
+                let sum = if curve == EqualPower { a * a + b * b } else { a + b };
+                assert!((sum - 1.0).abs() < 1e-6);
+            }
+            assert_eq!(fade_gains(curve, 0.0), (0.0, 1.0));
+            assert!(fade_gains(curve, 1.0).1.abs() < 1e-6);
+        }
+        assert_eq!(fade_gains(Smooth, 0.25).0, 0.15625);
+    }
+
+    #[test]
+    fn fade_keeps_unplayed_samples_and_captures_curve() {
+        let output = AudioOutput::silent([0.0; 10], 1.0);
+        output.start_track(vec![1.0; 48000 * 2], 48000, true, 0);
+        output.state.lock().pos_frames = 24000.5;
+        output.set_crossfade_curve(CrossfadeCurve::EqualPower);
+        output.start_crossfade(vec![1.0; 48000 * 2], 48000, 200);
+        output.set_crossfade_curve(CrossfadeCurve::Linear);
+        let mut state = output.state.lock();
+        assert_eq!(state.tail.as_ref().unwrap().curve, CrossfadeCurve::EqualPower);
+        for _ in 0..9600 {
+            let (l, r) = mixed_frame(&mut state, 48000);
+            assert!((0.999..=1.0).contains(&l) && l == r);
+        }
+        assert!(state.tail.is_none());
+    }
 
     #[test]
     fn crossfade_blends_rates_without_exceeding_identical_source_level() {

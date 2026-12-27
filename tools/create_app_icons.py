@@ -48,7 +48,13 @@ def build():
             contents.append({'idiom': idiom, 'size':f'{point}x{point}', 'scale':f'{scale}x', 'filename':filename})
         (assets/'Contents.json').write_text(json.dumps({'images':contents,'info':{'version':1,'author':'xcode'}},indent=2))
     for root in [ROOT/'desktop/public', MOBILE/'public', WEBSITE/'public', WEBSITE/'client/public']:
-        (root/'app-icons/manifest.json').write_text(json.dumps({'default':9,'icons':metadata},ensure_ascii=False,indent=2),encoding='utf-8')
+        entries = metadata
+        if root == ROOT/'desktop/public':
+            entries = metadata + [
+                {'id': 13, 'ru': 'Иней', 'en': 'Frost'},
+                {'id': 14, 'ru': 'Полярная ночь', 'en': 'Polar Night'},
+            ]
+        (root/'app-icons/manifest.json').write_text(json.dumps({'default':9,'icons':entries},ensure_ascii=False,indent=2),encoding='utf-8')
     primary = Image.open(sources[8]).convert('RGB')
     write_png(primary, ROOT/'assets/branding/veirune-icon.png', 1024)
     write_png(primary, MOBILE/'assets/branding/veirune-icon.png',1024)

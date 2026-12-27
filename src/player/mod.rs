@@ -167,6 +167,9 @@ pub struct PlayerState {
     pub loading: bool,
     pub error: Option<String>,
     pub preview_fallback: bool,
+    /// Last automatic handoff (generation, outgoing track, mixed tail in ms).
+    /// A manual skip never changes this marker.
+    pub handoff: Option<(u64, u64, u64)>,
     /// The stream's sample rate in Hz, once one is decoded. Winamp showed it
     /// next to the bitrate, and it is the only one of the two we really know.
     pub sample_rate: u32,
@@ -201,6 +204,7 @@ impl Default for PlayerState {
             loading: false,
             error: None,
             preview_fallback: false,
+            handoff: None,
             sample_rate: 0,
             bitrate_kbps: 0,
             ab_track_id: None,
@@ -370,6 +374,10 @@ impl Player {
     /// Autoplay similar tracks when the queue runs out (demo only).
     pub fn set_autoplay(&self, autoplay: bool) {
         *self.autoplay.lock() = autoplay;
+    }
+
+    pub fn set_crossfade_curve(&self, curve: crate::config::CrossfadeCurve) {
+        self.output.set_crossfade_curve(curve);
     }
 
     pub fn set_audio_preferences(&self, normalization: bool, crossfade_ms: u32, gapless: bool) {
@@ -542,7 +550,10 @@ impl Player {
         if !self.load_is_current(generation) || !state.is_playing || state.loading || ordered_next != Some(index)
             || state.repeat == RepeatMode::One || state.ab_start_ms.is_some() || self.sleep_view().1
             || state.queue.get(index).is_none_or(|row| row.id != prepared.track.id) { return false; }
-        self.load_generation.fetch_add(1,Ordering::AcqRel);
+        let generation = self.load_generation.fetch_add(1,Ordering::AcqRel);
+        let tail_ms = if at_end { 0 } else { remaining.min(u64::from(fade)) };
+        state.handoff = state.current.and_then(|i| state.queue.get(i))
+            .map(|outgoing| (generation, outgoing.id, tail_ms));
         *decoder = prepared.decoder;
         state.priority_next.retain(|&row| row != index);
         state.current = Some(index); state.position_ms = 0; state.duration_ms = prepared.duration;
@@ -550,7 +561,7 @@ impl Player {
         state.error = None; state.preview_fallback = false;
         self.failed_tracks.lock().clear();
         if at_end { self.output.start_track(prepared.samples,prepared.rate,true,0); }
-        else { self.output.start_crossfade(prepared.samples,prepared.rate,remaining.min(u64::from(fade))); }
+        else { self.output.start_crossfade(prepared.samples,prepared.rate,tail_ms); }
         drop(state); drop(decoder); self.save_session(); true
     }
 
@@ -2136,8 +2147,11 @@ mod tests {
         *player.next_track.lock() = Some(PendingNext { generation:0,id:next.id,fade:4000,prepared:Some(PreparedTrack { duration: next.effective_duration_ms(), track: next.clone(),decoder:DecoderSlot::new(),samples:vec![0.3;48000*2*3],rate:48000,bitrate:160,channels:2 }) });
         player.load_generation.store(1,Ordering::Release);
         assert!(!player.transition_ready(false)); assert_eq!(player.state.lock().current,Some(0));
+        assert!(player.state.lock().handoff.is_none());
         player.load_generation.store(0,Ordering::Release);
         assert!(player.transition_ready(false));
+        let outgoing = player.state.lock().queue[0].id;
+        assert_eq!(player.state.lock().handoff, Some((0, outgoing, 1000)));
         let state = player.state.lock(); assert_eq!(state.current,Some(1)); assert_eq!(state.duration_ms,next.effective_duration_ms()); assert_eq!(state.position_ms,0); assert!(state.is_playing);
     }
 

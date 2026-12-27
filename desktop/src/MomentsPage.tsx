@@ -330,7 +330,7 @@ export function MomentsPage({ english }: { english: boolean }) {
 
   const toggleLike = async () => {
     try {
-      await api.setLiked(current.id, !isLiked)
+      await api.setLiked(current.id, !isLiked, current.title)
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['settings'] }),
         queryClient.invalidateQueries({ queryKey: ['tracks', 'likes'] }),
@@ -342,7 +342,7 @@ export function MomentsPage({ english }: { english: boolean }) {
     const added = useSuperlikes.getState().toggleSuperlike(current)
     if (added && !isLiked) {
       try {
-        await api.setLiked(current.id, true)
+        await api.setLiked(current.id, true, current.title)
         await Promise.all([
           queryClient.invalidateQueries({ queryKey: ['settings'] }),
           queryClient.invalidateQueries({ queryKey: ['tracks', 'likes'] }),

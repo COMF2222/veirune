@@ -1,3 +1,5 @@
+import { useMediaText } from './MediaLanguage'
+import {LyricSync} from './LyricSync'
 import { useEffect, useMemo, useRef } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { AudioLines, LoaderCircle, Music2 } from 'lucide-react'
@@ -9,7 +11,7 @@ import { type Settings } from './types'
 
 export function LyricsSidePanel({ settings }: { settings?: Settings }) {
   const english = settings?.language === 'English'
-  const t = (ru: string, en: string) => english ? en : ru
+  const t = useMediaText(english)
   const { data: player } = useQuery({ queryKey: ['player'], queryFn: api.player, refetchInterval: 500, retry: false })
   const track = player?.current == null ? null : player.queue[player.current]
   const length = track ? Math.max(1, player?.durationMs || track.full_duration_ms || track.duration || 1) : 1
@@ -28,7 +30,7 @@ export function LyricsSidePanel({ settings }: { settings?: Settings }) {
     container.scrollTo({ top: Math.max(0, container.scrollTop + offset - container.clientHeight * .34), behavior: settings?.reduced_motion ? 'auto' : 'smooth' })
   }, [currentLine, track?.id, settings?.reduced_motion, settings?.lyrics_auto_scroll, settings?.lyrics_scale])
   return <aside id="lyrics-panel" className="lyrics-panel" aria-label={t('Текст песни', 'Lyrics')} style={{ '--lyrics-scale': settings?.lyrics_scale || 1 } as React.CSSProperties}>
-    <header className="lyrics-panel-header"><span><AudioLines size={18} /> {t('Текст песни', 'Lyrics')}</span></header>
+    <header className="lyrics-panel-header"><span><AudioLines size={18} /> {t('Текст песни', 'Lyrics')}</span>{track && record && <LyricSync key={track.id} trackId={track.id} record={record} length={length} english={!!english}/>}</header>
     {track ? <>
       <div className={`lyrics-panel-scroll ${lines.length > 0 && settings?.lyrics_auto_scroll !== false ? 'auto-scroll' : ''}`} ref={scroll}>{isPending ? <p className="lyrics-panel-message"><LoaderCircle className="spin" size={18} /> {t('Ищем текст…', 'Finding lyrics…')}</p> : isError ? <div className="lyrics-panel-message"><p>{t('Не удалось загрузить текст.', 'Could not load lyrics.')}</p><button className="secondary-button" onClick={() => void refetch()}>{t('Повторить', 'Retry')}</button></div> : record?.instrumental ? <p className="lyrics-panel-message">{t('Инструментальный трек', 'Instrumental track')}</p> : lines.length ? <div className={`lyrics-panel-lines ${settings?.lyrics_blur_past ? 'blur-past' : ''}`}>{lines.map((line, index) => <button key={`${line.time}-${index}`} ref={index === currentLine ? active : undefined} className={index === currentLine ? 'active' : index < currentLine ? 'past' : ''} onClick={() => void api.transport('seek', line.time)} title={t('Перейти к строке', 'Jump to line')}>{line.text || '♪'}</button>)}</div> : record?.plainLyrics ? <div className="lyrics-panel-plain">{record.plainLyrics}</div> : <LyricsFallback english={!!english} />}</div>
       {record && <small className="lyrics-panel-source"><LyricsSource record={record} english={!!english} /></small>}

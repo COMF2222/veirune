@@ -1,3 +1,8 @@
+import { useMemo } from 'react'
+import { useActions } from './actions'
+import { alignmentKey } from './LyricSync'
+import { stampLines } from './lyricAlignment'
+import { parseLrc } from './lyricsTiming'
 import { useQuery } from '@tanstack/react-query'
 import { api } from './api'
 import { currentLyricLine, lyricsIdentity, type LyricLine } from './lyrics'
@@ -21,7 +26,19 @@ export function useTrackLyrics(track: Track | null, durationMs: number, enabled 
       ? Math.min(300_000, 30_000 * 2 ** Math.max(0, Math.min(4, query.state.errorUpdateCount - 1)))
       : false,
     retry: false })
-  return lyrics
+  const owner = useActions(s=>s.owner)
+  const key = alignmentKey(owner,track?.id||0)
+  const {data:times}=useQuery({queryKey:['alignment',key],enabled:!!track && enabled,staleTime:Infinity,queryFn:()=>{
+    try {const saved=JSON.parse(localStorage.getItem(key)||'[]');return Array.isArray(saved)?saved as number[]:[]}
+    catch{return [] as number[]}
+  }})
+  const data = useMemo(()=>{
+    if(!lyrics.data || !times?.length) return lyrics.data
+    const lines=lyrics.data.plainLyrics?.split(/\r?\n/).map(line=>line.trim()).filter(Boolean) || parseLrc(lyrics.data.syncedLyrics||'').map(row=>row.text).filter(Boolean)
+    const syncedLyrics=stampLines(lines,times,durationMs)
+    return syncedLyrics?{...lyrics.data,syncedLyrics}:lyrics.data
+  },[lyrics.data,times,durationMs])
+  return {...lyrics,data}
 }
 
 /** Only timed lyrics need the faster clock; unrelated player UI keeps its cadence. */

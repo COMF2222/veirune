@@ -1,8 +1,8 @@
 blank_issues_enabled: true
 contact_links:
   - name: Veirune FAQ
-    url: https://fastcloud.comf.workers.dev/faq
+    url: https://veirune.comf.workers.dev/faq
     about: Common questions and troubleshooting / Частые вопросы
   - name: Service status / Статус сервиса
-    url: https://fastcloud.comf.workers.dev/status
+    url: https://veirune.comf.workers.dev/status
     about: Check service availability / Проверить доступность сервера

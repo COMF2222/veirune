@@ -40,6 +40,24 @@ impl Default for MainWindowBounds {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CrossfadeCurve {
+    #[default]
+    Linear,
+    Smooth,
+    EqualPower,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SeekStyle {
+    #[default]
+    Auto,
+    Wave,
+    Line,
+}
+
 /// User-editable settings persisted to disk.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -57,6 +75,8 @@ pub struct Settings {
     pub offline_limit_mb: u64,
     pub normalization: bool,
     pub crossfade_ms: u32,
+    pub crossfade_curve: CrossfadeCurve,
+    pub seek_style: SeekStyle,
     #[serde(default = "default_true")]
     pub gapless: bool,
     pub theme: ThemeMode,
@@ -314,6 +334,8 @@ impl Default for Settings {
             offline_limit_mb: 0,
             normalization: false,
             crossfade_ms: 0,
+            crossfade_curve: CrossfadeCurve::default(),
+            seek_style: SeekStyle::default(),
             gapless: true,
             theme: ThemeMode::Dark,
             language: Language::English,

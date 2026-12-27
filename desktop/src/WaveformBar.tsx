@@ -1,4 +1,6 @@
-import { useMemo, useRef, useState } from 'react'
+import { useWheelSeek } from './useWheelSeek'
+import { seekStep } from './seekStep'
+import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { api } from './api'
 import { duration, type Track } from './types'
@@ -10,6 +12,7 @@ export function WaveformBar({
   onSeek,
   barCount = 68,
   showCenterTime = false,
+  plain = false,
   windowStartMs,
   windowEndMs,
   label = 'Track waveform',
@@ -21,18 +24,18 @@ export function WaveformBar({
   onSeek: (ms: number) => void
   barCount?: number
   showCenterTime?: boolean
+  plain?: boolean
   windowStartMs?: number
   windowEndMs?: number
   label?: string
   className?: string
 }) {
-  const trackRef = useRef<HTMLDivElement>(null)
   const [dragFraction, setDragFraction] = useState<number | null>(null)
 
   const { data: waveform } = useQuery({
     queryKey: ['waveform', track.waveform_url],
     queryFn: () => api.waveformSamples(track.waveform_url!),
-    enabled: !!track.waveform_url,
+    enabled: !plain && !!track.waveform_url,
     staleTime: 30 * 60_000,
     retry: false,
   })
@@ -42,7 +45,9 @@ export function WaveformBar({
   const rangeEnd = windowEndMs ?? total
   const span = Math.max(1, rangeEnd - rangeStart)
 
+  const trackRef = useWheelSeek<HTMLDivElement>(String(track.id), positionMs, rangeStart, rangeEnd, onSeek)
   const bars = useMemo(() => {
+    if (plain) return []
     const startRatio = rangeStart / total
     const endRatio = rangeEnd / total
     return Array.from({ length: barCount }, (_, index) => {
@@ -60,7 +65,7 @@ export function WaveformBar({
       const wave = 0.5 + 0.35 * Math.sin(seed * 1.9) * Math.cos(index * 0.37) + 0.15 * Math.sin(index * 1.3)
       return Math.max(16, Math.min(96, Math.round(wave * 100)))
     })
-  }, [track.id, waveform, barCount, rangeStart, rangeEnd, total])
+  }, [plain, track.id, waveform, barCount, rangeStart, rangeEnd, total])
 
   const liveFraction = Math.max(0, Math.min(1, (positionMs - rangeStart) / span))
   const fraction = dragFraction ?? liveFraction
@@ -78,6 +83,7 @@ export function WaveformBar({
       role="slider"
       tabIndex={0}
       aria-label={label}
+      aria-valuetext={duration(displayedMs)}
       aria-valuemin={0}
       aria-valuemax={Math.round(span / 1000)}
       aria-valuenow={Math.round((displayedMs - rangeStart) / 1000)}
@@ -102,15 +108,15 @@ export function WaveformBar({
       }}
       onPointerCancel={() => setDragFraction(null)}
       onKeyDown={event => {
-        if (event.key === 'ArrowRight') {
-          event.preventDefault()
-          onSeek(Math.min(rangeEnd, positionMs + 5000))
-        } else if (event.key === 'ArrowLeft') {
-          event.preventDefault()
-          onSeek(Math.max(rangeStart, positionMs - 5000))
-        }
+        const direction = { ArrowRight: 1, ArrowLeft: -1, ArrowUp: 1, ArrowDown: -1 }[event.key]
+        if (!direction && event.key !== 'Home' && event.key !== 'End') return
+        event.preventDefault()
+        event.stopPropagation()
+        onSeek(direction ? seekStep(positionMs, direction, event.shiftKey, rangeStart, rangeEnd)
+          : event.key === 'Home' ? rangeStart : rangeEnd)
       }}
     >
+      {plain ? <div className="v-seek-line" aria-hidden="true"><i style={{ width: `${fraction * 100}%` }} /></div> :
       <div className="v-waveform-bars" aria-hidden="true">
         {bars.map((height, index) => {
           const pos = (index + 0.5) / bars.length
@@ -123,7 +129,7 @@ export function WaveformBar({
             />
           )
         })}
-      </div>
+      </div>}
       {showCenterTime && (
         <div className="v-waveform-pill" aria-hidden="true">
           <span>{duration(displayedMs)}</span>

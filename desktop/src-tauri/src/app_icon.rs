@@ -3,7 +3,7 @@ use std::path::Path;
 use tauri::{AppHandle, Manager};
 
 const DEFAULT: u8 = 9;
-const PNGS: [&[u8]; 12] = [
+const PNGS: [&[u8]; 14] = [
     include_bytes!("../resources/app-icons/01.png"),
     include_bytes!("../resources/app-icons/02.png"),
     include_bytes!("../resources/app-icons/03.png"),
@@ -16,9 +16,11 @@ const PNGS: [&[u8]; 12] = [
     include_bytes!("../resources/app-icons/10.png"),
     include_bytes!("../resources/app-icons/11.png"),
     include_bytes!("../resources/app-icons/12.png"),
+    include_bytes!("../resources/app-icons/13.png"),
+    include_bytes!("../resources/app-icons/14.png"),
 ];
 #[cfg(windows)]
-const ICOS: [&[u8]; 12] = [
+const ICOS: [&[u8]; 14] = [
     include_bytes!("../resources/app-icons/01.ico"),
     include_bytes!("../resources/app-icons/02.ico"),
     include_bytes!("../resources/app-icons/03.ico"),
@@ -31,6 +33,8 @@ const ICOS: [&[u8]; 12] = [
     include_bytes!("../resources/app-icons/10.ico"),
     include_bytes!("../resources/app-icons/11.ico"),
     include_bytes!("../resources/app-icons/12.ico"),
+    include_bytes!("../resources/app-icons/13.ico"),
+    include_bytes!("../resources/app-icons/14.ico"),
 ];
 
 #[derive(Serialize, Deserialize)]
@@ -40,10 +44,10 @@ pub struct IconState {
     note: Option<String>,
 }
 fn valid(id: u8) -> Result<usize, String> {
-    if (1..=12).contains(&id) {
+    if (1..=14).contains(&id) {
         Ok(usize::from(id - 1))
     } else {
-        Err("Choose an icon from 1 to 12".into())
+        Err("Choose an icon from 1 to 14".into())
     }
 }
 fn current(app: &AppHandle) -> u8 {
@@ -257,8 +261,8 @@ mod tests {
     #[test]
     fn choices_are_bounded_and_default_exists() {
         assert!(valid(0).is_err());
-        assert!(valid(13).is_err());
-        for id in 1..=12 {
+        assert!(valid(15).is_err());
+        for id in 1..=14 {
             assert!(PNGS[valid(id).unwrap()].starts_with(b"\x89PNG"));
         }
         assert_eq!(valid(DEFAULT), Ok(8));

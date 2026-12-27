@@ -40,9 +40,6 @@ class ReleaseSafetyTest(unittest.TestCase):
             root = Path(directory); version = '0.4.13'
             with self.assertRaises(ValueError): validate(root, version)
             signed = [f'Fastcloud_{version}_x64-{kind}.exe' for kind in ('setup', 'update')]
-            for arch in ('aarch64', 'x86_64'):
-                (root / f'Fastcloud_{version}_macos-{arch}.dmg').write_bytes(b'fixture')
-                signed.extend(f'Fastcloud_{version}_macos-{arch}-{kind}.app.tar.gz' for kind in ('setup', 'update'))
             for name in signed:
                 (root / name).write_bytes(b'fixture'); (root / (name + '.sig')).write_text('signature')
             # Linux packages are mandatory assets: no release without them.
@@ -62,8 +59,8 @@ class ReleaseSafetyTest(unittest.TestCase):
         workflow = yaml.safe_load((ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8'))
         jobs = workflow['jobs']
         self.assertNotIn('needs', jobs['release-windows'])
-        self.assertNotIn('needs', jobs['macos'])
-        self.assertEqual(set(jobs['publish']['needs']), {'desktop', 'macos', 'release-windows', 'linux-release'})
+        self.assertNotIn('macos', jobs)
+        self.assertEqual(set(jobs['publish']['needs']), {'desktop', 'release-windows', 'linux-release'})
         self.assertEqual(jobs['publish']['permissions']['contents'], 'write')
         self.assertNotIn('permissions', jobs['release-windows'])
         steps = jobs['publish']['steps']
@@ -80,8 +77,8 @@ class ReleaseSafetyTest(unittest.TestCase):
         self.assertIn('head_repository.full_name == github.repository', warm['if'])
         self.assertIn("workflow_run.conclusion == 'success'", warm['if'])
         caches = {row['cache'] for row in warm['strategy']['matrix']['include']}
-        self.assertEqual(caches, {'release-windows-x64', 'release-macos-aarch64', 'release-macos-x86_64'})
-        for job in ('desktop', 'release-windows', 'macos'):
+        self.assertEqual(caches, {'release-windows-x64'})
+        for job in ('desktop', 'release-windows'):
             toolchains = [step['with']['toolchain'] for step in jobs[job]['steps'] if step.get('uses', '').startswith('dtolnay/')]
             self.assertEqual(toolchains, ['1.97.1'])
         self.assertTrue(any(step.get('uses', '').startswith('dtolnay/') and step['with']['toolchain'] == '1.97.1' for step in warm['steps']))

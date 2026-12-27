@@ -1189,6 +1189,31 @@
           "On Windows, the player now requests audio only to prevent the screen from going black when a track starts."
         ]
       }
+    },
+    {
+      "version": "1.2.0",
+      "ru": {
+        "title": "Чарт, общий чат и стиль профиля",
+        "changes": [
+          "В каталоге появился чарт за сутки, неделю и 30 дней. На главной можно увидеть, что слушают другие. Показывать свой трек можно по желанию в настройках аккаунта.",
+          "В верхней панели появились общий чат и история действий. Звук уведомлений можно выключить.",
+          "Выбирай шрифт, градиент и теги для ника бесплатно. Свой тег можно отправить на проверку. Добавлены иконки «Иней» и «Полярная ночь».",
+          "Ставь альбом на паузу с обложки, меняй порядок кнопок плеера и выбирай вид перемотки и плавного перехода.",
+          "Время строк песни можно настроить вручную. Панель текста и новости доступны на десяти языках.",
+          "Улучшены поиск и возврат в окно плеера на Windows. На Linux приложение подскажет, если не удалось загрузить интерфейс."
+        ]
+      },
+      "en": {
+        "title": "Top Chart, community chat and profile styles",
+        "changes": [
+          "Browse the 24-hour, 7-day and 30-day charts in Catalog. See what others are playing on Home. Sharing your own track is optional in account settings.",
+          "Open community chat and recent actions from the top bar. Notification sounds can be muted.",
+          "Choose fonts, gradients and tags for free or submit a custom tag for review. Try the Frost and Polar Night icons.",
+          "Pause albums from their covers, rearrange player buttons and choose your seek bar and crossfade style.",
+          "Adjust lyric timing manually. Lyrics controls and news are available in ten languages.",
+          "Improved search and window restoration on Windows. Linux now shows an error when the interface fails to load."
+        ]
+      }
     }
   ]
 }

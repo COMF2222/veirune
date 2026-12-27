@@ -438,6 +438,7 @@ struct PlayerView {
     position_ms: u64,
     duration_ms: u64,
     preview_fallback: bool,
+    handoff: Option<(u64, u64, u64)>,
     volume: f32,
     playback_speed: f32,
     shuffle: bool,
@@ -507,6 +508,7 @@ impl AppState {
             player.attach();
             player.enable_web_playback();
             player.set_autoplay(settings.autoplay);
+            player.set_crossfade_curve(settings.crossfade_curve);
             player.set_audio_preferences(settings.normalization, settings.crossfade_ms, settings.gapless);
             player.restore_controls(settings.volume, settings.balance, settings.mono);
             player.set_eq(settings.eq_enabled, settings.eq_gains_db);
@@ -1014,6 +1016,7 @@ async fn player_state(
         } else { current.position_ms },
         duration_ms: current.duration_ms,
         preview_fallback: current.preview_fallback,
+        handoff: current.handoff,
         volume: current.volume,
         playback_speed: current.playback_speed,
         shuffle: current.shuffle,
@@ -2020,7 +2023,7 @@ fn open_soundcloud_url(raw: String) -> Result<(), String> {
 fn open_release_notes(raw: String) -> Result<(), String> {
     let url = url::Url::parse(&raw).map_err(|error| error.to_string())?;
     if url.scheme() != "https"
-        || url.host_str() != Some("fastcloud.comf.workers.dev")
+        || url.host_str() != Some("veirune.comf.workers.dev")
         || !url.username().is_empty()
         || url.password().is_some()
         || url.port().is_some()
@@ -2805,7 +2808,7 @@ fn settings_backup(state: tauri::State<'_, AppState>, action: String, path: Stri
         next.save().map_err(|error|error.to_string())?; *settings = next;
         state.wave.configure(&settings);
     state.personal.preferences_changed(&settings); state.wave.configure(&settings);
-        if let Some(player) = &state.player { player.set_audio_preferences(settings.normalization,settings.crossfade_ms,settings.gapless); player.set_autoplay(settings.autoplay); }
+        if let Some(player) = &state.player { player.set_crossfade_curve(settings.crossfade_curve); player.set_audio_preferences(settings.normalization,settings.crossfade_ms,settings.gapless); player.set_autoplay(settings.autoplay); }
     } else { return Err("Unknown backup action".into()); }
     Ok(settings.clone())
 }
@@ -3037,6 +3040,8 @@ fn set_setting(
     match key.as_str() {
         "normalization" => settings.normalization = value.as_bool().ok_or("Expected true or false")?,
         "gapless" => settings.gapless = value.as_bool().ok_or("Expected true or false")?,
+        "crossfade_curve" => settings.crossfade_curve = serde_json::from_value(value.clone()).map_err(|_| "Invalid transition curve")?,
+        "seek_style" => settings.seek_style = serde_json::from_value(value.clone()).map_err(|_| "Invalid seek style")?,
         "crossfade_ms" => settings.crossfade_ms = value.as_u64().ok_or("Expected transition duration")?.min(8000) as u32,
         "wave_mode" => settings.wave_mode = serde_json::from_value(value).map_err(|e| e.to_string())?,
         "wave_mood" => settings.wave_mood = serde_json::from_value(value).map_err(|e| e.to_string())?,
@@ -3268,7 +3273,7 @@ fn set_setting(
         .starts_with("discord_")
         .then(|| presence_config(&settings));
     settings.save().map_err(|e| e.to_string())?;
-    if let Some(player) = &state.player { player.set_audio_preferences(settings.normalization,settings.crossfade_ms,settings.gapless); }
+    if let Some(player) = &state.player { player.set_crossfade_curve(settings.crossfade_curve); player.set_audio_preferences(settings.normalization,settings.crossfade_ms,settings.gapless); }
     state.wave.configure(&settings);
     state.personal.preferences_changed(&settings);
     drop(settings);
@@ -3956,9 +3961,45 @@ fn resize_player_window(
     Ok(())
 }
 
+#[cfg(windows)]
+fn repaint_main_window(window: &tauri::Window) {
+    use std::{ffi::c_void, ptr};
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn RedrawWindow(hwnd: *mut c_void, rect: *const c_void, region: *mut c_void, flags: u32) -> i32;
+    }
+    const RDW_INVALIDATE: u32 = 0x0001;
+    const RDW_ALLCHILDREN: u32 = 0x0080;
+    if let Ok(handle) = window.hwnd() {
+        // SAFETY: HWND belongs to the live window handling this focus event.
+        // Null rect and region invalidate the full client area, including WebView2.
+        unsafe {
+            RedrawWindow(handle.0, ptr::null(), ptr::null_mut(), RDW_INVALIDATE | RDW_ALLCHILDREN);
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn watch_first_paint(app: &tauri::AppHandle) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use tauri::Listener;
+    use tauri_plugin_dialog::DialogExt;
+    let painted = Arc::new(AtomicBool::new(false));
+    let ready = painted.clone();
+    app.once("veirune-ready", move |_| ready.store(true, Ordering::Release));
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+        if !painted.load(Ordering::Acquire) && app.get_webview_window("main").is_some() {
+            app.dialog().message("Не удалось загрузить интерфейс Veirune. Перезапусти приложение.\nVeirune could not load its interface. Please restart the app.")
+                .title("Veirune").kind(tauri_plugin_dialog::MessageDialogKind::Error).show(|_| {});
+        }
+    });
+}
+
 pub fn run() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
-    tauri::Builder::default()
+    let result = tauri::Builder::default()
         .register_asynchronous_uri_scheme_protocol("veirune-media",web_media::handle)
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -3986,6 +4027,10 @@ pub fn run() {
         .on_window_event(|window, event| {
             if window.label() != "main" {
                 return;
+            }
+            #[cfg(windows)]
+            if matches!(event, tauri::WindowEvent::Focused(true)) {
+                repaint_main_window(window);
             }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
@@ -4020,6 +4065,8 @@ pub fn run() {
             }
         })
         .setup(|app| {
+            #[cfg(target_os = "linux")]
+            watch_first_paint(app.handle());
             let resource_dir = app.path().resource_dir()?;
             let resources = components::Manager::new(config::app_paths()?.root.join("components").join("clap"),
                 resource_dir.join("resources").join("clap"))?;
@@ -4332,8 +4379,18 @@ pub fn run() {
             server_operations, server_incident,
             update_events::subscribe_updates
         ])
-        .run(tauri::generate_context!())
-        .expect("Veirune failed to start");
+        .run(tauri::generate_context!());
+    if let Err(error) = result {
+        eprintln!("Veirune failed to start: {error}");
+        #[cfg(target_os = "linux")]
+        {
+            let message = "Не удалось запустить Veirune. Проверь установку WebKitGTK.\nVeirune could not start. Check your WebKitGTK installation.";
+            if std::process::Command::new("zenity").args(["--error", "--title=Veirune", "--text", message]).status().is_err() {
+                let _ = std::process::Command::new("kdialog").args(["--error", message]).status();
+            }
+        }
+        std::process::exit(1);
+    }
 }
 
 fn show_window(app: &tauri::AppHandle) {

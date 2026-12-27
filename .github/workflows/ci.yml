@@ -46,7 +46,7 @@ jobs:
       - name: Test themes, queue and error actions
         run: node --experimental-strip-types --test desktop/tests/appImprovements.test.ts desktop/tests/windowActions.test.ts desktop/tests/duration.test.ts desktop/tests/communityLabels.test.ts
       - name: Test lyrics timing
-        run: node --experimental-strip-types --test desktop/tests/lyricsTiming.test.ts desktop/tests/waveGreeting.test.ts
+        run: node --experimental-strip-types --test desktop/tests/lyricsTiming.test.ts desktop/tests/waveGreeting.test.ts desktop/tests/studio.test.ts
       - name: Test opaque DRM license envelopes
         run: node --experimental-strip-types --test desktop/tests/webDrm.test.ts
       - name: Test application behavior, shared audio and lyrics
@@ -59,7 +59,7 @@ jobs:
         run: python -m unittest discover -s tools
 
   release-windows:
-    # Build alongside macOS. Publication below waits for every test and build.
+    # Build alongside Linux. Publication waits for every test and build.
     if: startsWith(github.ref, 'refs/tags/v')
     concurrency:
       group: release-windows-${{ github.ref }}
@@ -153,7 +153,7 @@ jobs:
 
   linux-release:
     # Call the tested Linux workflow (the same steps as the downloadable build)
-    # and stage its packages next to the Windows/macOS assets. Publication
+    # and stage its packages next to the Windows assets. Publication
     # below waits for these artifacts.
     if: startsWith(github.ref, 'refs/tags/v')
     uses: ./.github/workflows/linux.yml
@@ -163,7 +163,7 @@ jobs:
       artifact: linux-release
 
   publish:
-    needs: [desktop, macos, release-windows, linux-release]
+    needs: [desktop, release-windows, linux-release]
     if: startsWith(github.ref, 'refs/tags/v')
     concurrency:
       group: publish-${{ github.ref }}
@@ -184,7 +184,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python tools/release_state.py
-      - name: Collect verified Windows and macOS release artifacts
+      - name: Collect verified Windows and Linux release artifacts
         if: steps.release.outputs.published != 'true'
         uses: actions/download-artifact@v4
         with:
@@ -219,109 +219,3 @@ jobs:
         env:
           FASTCLOUD_RELEASE_NOTIFY_TOKEN: ${{ secrets.FASTCLOUD_RELEASE_NOTIFY_TOKEN }}
         run: python tools/notify_release.py
-
-  macos:
-    name: macOS (${{ matrix.arch }})
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: macos-15
-            arch: aarch64
-          - runner: macos-15-intel
-            arch: x86_64
-    concurrency:
-      group: macos-${{ matrix.arch }}-${{ github.ref }}
-      cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/v') }}
-    env:
-      MACOSX_DEPLOYMENT_TARGET: '13.0'
-      VITE_FASTCLOUD_SERVER_URL: ${{ secrets.FASTCLOUD_SERVER_URL }}
-      FASTCLOUD_DISCORD_CLIENT_ID: ${{ vars.FASTCLOUD_DISCORD_CLIENT_ID }}
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: '3.12'
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: desktop/package-lock.json
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: 1.97.1
-          targets: ${{ matrix.arch }}-apple-darwin
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: desktop/src-tauri
-          shared-key: macos-${{ matrix.arch }}
-          save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
-      - run: npm ci
-        working-directory: desktop
-      - run: npm run check
-        working-directory: desktop
-      - name: Test native macOS application
-        run: cargo test --manifest-path desktop/src-tauri/Cargo.toml --locked --all-targets
-      - name: Keep published releases immutable on reruns
-        id: release
-        if: startsWith(github.ref, 'refs/tags/v')
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python tools/release_state.py
-      - uses: Swatinem/rust-cache@v2
-        if: startsWith(github.ref, 'refs/tags/v') && steps.release.outputs.published != 'true'
-        with:
-          workspaces: desktop/src-tauri
-          shared-key: release-macos-${{ matrix.arch }}
-          save-if: false
-      - name: Verify release configuration
-        if: startsWith(github.ref, 'refs/tags/v') && steps.release.outputs.published != 'true'
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-        run: |
-          test -n "$TAURI_SIGNING_PRIVATE_KEY"
-          test -n "$VITE_FASTCLOUD_SERVER_URL"
-          python tools/check_release_version.py
-      - name: Restore and verify native CLAP resources
-        if: startsWith(github.ref, 'refs/tags/v') && steps.release.outputs.published != 'true'
-        uses: ./.github/actions/clap-resources
-        with:
-          arch: ${{ matrix.arch }}
-      - name: Prepare content-addressed native components
-        if: startsWith(github.ref, 'refs/tags/v') && steps.release.outputs.published != 'true'
-        run: python tools/prepare_components.py
-      - name: Verify manifest embedded in native app
-        if: startsWith(github.ref, 'refs/tags/v') && steps.release.outputs.published != 'true'
-        env:
-          FASTCLOUD_COMPONENT_MANIFEST: ${{ github.workspace }}/desktop/src-tauri/resources/component-manifest.json
-        run: cargo test --manifest-path desktop/src-tauri/Cargo.toml --locked --lib components::tests::embedded_manifest_matches_application -- --exact
-      - name: Build native signed updater and DMG
-        if: startsWith(github.ref, 'refs/tags/v') && steps.release.outputs.published != 'true'
-        working-directory: desktop
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
-          FASTCLOUD_COMPONENT_MANIFEST: ${{ github.workspace }}/desktop/src-tauri/resources/component-manifest.json
-        run: npm run tauri -- build --config src-tauri/tauri.private.conf.json --config src-tauri/tauri.macos.conf.json --target ${{ matrix.arch }}-apple-darwin --bundles app,dmg --ci -- --locked
-      - name: Stage full macOS installer
-        if: startsWith(github.ref, 'refs/tags/v') && steps.release.outputs.published != 'true'
-        run: python tools/stage_macos_release.py full ${{ matrix.arch }}
-      - name: Bundle lightweight macOS updater
-        if: startsWith(github.ref, 'refs/tags/v') && steps.release.outputs.published != 'true'
-        working-directory: desktop
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
-        run: npm run tauri -- bundle --config src-tauri/tauri.light.conf.json --config src-tauri/tauri.macos.conf.json --target ${{ matrix.arch }}-apple-darwin --bundles app --ci
-      - name: Stage lightweight macOS updater
-        if: startsWith(github.ref, 'refs/tags/v') && steps.release.outputs.published != 'true'
-        run: python tools/stage_macos_release.py light ${{ matrix.arch }}
-      - uses: actions/upload-artifact@v4
-        if: startsWith(github.ref, 'refs/tags/v') && steps.release.outputs.published != 'true'
-        with:
-          name: macos-release-${{ matrix.arch }}
-          path: desktop/release/*
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 3

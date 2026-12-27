@@ -1,3 +1,5 @@
+import {recordAction} from './actions'
+import { beginCollection, useCollection } from './collectionState'
 import { previewChat } from './chatPreview'
 import type { ChatAction } from './chatTypes'
 import { convertFileSrc, invoke } from '@tauri-apps/api/core'
@@ -54,7 +56,7 @@ const previewPlaylistTracks = new Map<number, number[]>()
 const previewFollowed = new Set<number>()
 const previewUsers: User[] = [{ id: 1, username: 'SoundCloud Demo', full_name: 'Veirune Preview', description: 'Здесь можно посмотреть, как будут выглядеть треки, альбомы и плейлисты твоего профиля.', followers_count: 0, track_count: demo.length, public_playlists_count: previewPlaylists.length }]
 previewUsers.push({ id: 2, username: 'Luna Waves', full_name: 'Luna', followers_count: 120, track_count: 4 }, { id: 3, username: 'Demo Listener', full_name: 'Алексей', followers_count: 0, track_count: 0 })
-const previewSettings: Settings = { cover_colors: true, wave_mode: 'Balanced', wave_mood: 'Calm', leaderboard_anonymous: true, show_community: true, normalization: false, crossfade_ms: 0, gapless: true, settings_version: 2, music_taste: { discovery: .5, diversity: .5, repeat_days: 2, genres: [] }, theme_presets: [], offline_limit_mb: 0, autoplay: true, compact_rows: false, visualiser: 'Spectrum', theme: 'Dark', language: 'Russian', liked_ids: [], followed_user_ids: [], quick_access: [], inbox: [], mono: false, balance: 0, eq_enabled: false, eq_preamp_db: 0, eq_gains_db: Array(10).fill(0), startup_page: 'Home', main_window_bounds: null, close_to_tray: true, memory_profile: 'Balanced', reduced_motion: false, accent_rgb: [255, 85, 25], background_image: null, interface_font: null, discord_client_id: '', discord_presence: true, discord_show: 'track', discord_status_line: 'track', discord_lyrics: true, discord_hide_on_pause: false, discord_button: true, background_opacity: .25, background_dim: 0, background_blur: 0, background_overlay: .8, panel_rgb: null, panel_opacity: .85, panel_blur: 12, heading_opacity: null, text_rgb: null, muted_text_rgb: null, interface_text_scale: 1, interface_scale: 1, lyrics_scale: 1, lyrics_blur_past: true, lyrics_auto_scroll: true, show_track_numbers: true, soundcloud_profile_url: null, audio_cache_limit_mb: 2048, eq_auto: false, mini_player_style: 'Airwave', winamp_window: false, winamp_on_top: false, winamp_skin: null, winamp_shade: false, winamp_eq_window: false, winamp_eq_shade: false, winamp_pl_window: false, winamp_pl_shade: false, winamp_pl_rows: 8, winamp_scale: 2 }
+const previewSettings: Settings = { cover_colors: true, wave_mode: 'Balanced', wave_mood: 'Calm', leaderboard_anonymous: true, show_community: true, normalization: false, crossfade_ms: 0, crossfade_curve: 'linear', seek_style: 'auto', gapless: true, settings_version: 2, music_taste: { discovery: .5, diversity: .5, repeat_days: 2, genres: [] }, theme_presets: [], offline_limit_mb: 0, autoplay: true, compact_rows: false, visualiser: 'Spectrum', theme: 'Dark', language: 'Russian', liked_ids: [], followed_user_ids: [], quick_access: [], inbox: [], mono: false, balance: 0, eq_enabled: false, eq_preamp_db: 0, eq_gains_db: Array(10).fill(0), startup_page: 'Home', main_window_bounds: null, close_to_tray: true, memory_profile: 'Balanced', reduced_motion: false, accent_rgb: [255, 85, 25], background_image: null, interface_font: null, discord_client_id: '', discord_presence: true, discord_show: 'track', discord_status_line: 'track', discord_lyrics: true, discord_hide_on_pause: false, discord_button: true, background_opacity: .25, background_dim: 0, background_blur: 0, background_overlay: .8, panel_rgb: null, panel_opacity: .85, panel_blur: 12, heading_opacity: null, text_rgb: null, muted_text_rgb: null, interface_text_scale: 1, interface_scale: 1, lyrics_scale: 1, lyrics_blur_past: true, lyrics_auto_scroll: true, show_track_numbers: true, soundcloud_profile_url: null, audio_cache_limit_mb: 2048, eq_auto: false, mini_player_style: 'Airwave', winamp_window: false, winamp_on_top: false, winamp_skin: null, winamp_shade: false, winamp_eq_window: false, winamp_eq_shade: false, winamp_pl_window: false, winamp_pl_shade: false, winamp_pl_rows: 8, winamp_scale: 2 }
 const previewText = (ru: string, en: string) => previewSettings.language === 'English' ? en : ru
 const previewComments: Comment[] = []
 const previewReposts = new Set<number>()
@@ -72,8 +74,12 @@ const previewQueueHistory: PlayerState[] = []
 let previewSleepUntil: number | null = null
 const previewLikedAt = new Map<number, number>()
 
-async function communityRequest<T>(action: 'home'|'role'|'pick'|'editor', input: Record<string,unknown> = {}): Promise<T> {
+async function communityRequest<T>(action: 'studio'|'home'|'role'|'pick'|'editor', input: Record<string,unknown> = {}): Promise<T> {
   if (!preview) return invoke<T>('community_request',{action,input})
+  if (action === 'studio') {
+    const { previewStudio } = await import('./studioPreview')
+    return previewStudio(input, demo) as T
+  }
   const role={canEdit:false,isOwner:false,pickedIds:[] as number[]}
   const rows=demo.slice(0,3).map((track,index)=>({trackId:track.id,track,listeners:5-index}))
   return (action === 'home' ? {role,today:rows,yesterday:rows.slice(1),week:rows,editorial:[],day:'2026-10-19',timezone:'UTC'} : role) as T
@@ -228,6 +234,8 @@ export const api = {
     return Promise.resolve([seed, ...demo.filter(track => !likedTracks.some(liked => liked.id === track.id) && !previewWaveDislikes.has(track.id))])
   },
   station: async (tracks: Track[], kind: 'track' | 'collection' | 'artist') => {
+    beginCollection()
+    useCollection.setState({id:0})
     if (!preview) return invoke<void>('start_station', { tracks: tracks.slice(0, 5000), kind })
     const allowed = tracks.filter(track => !previewWaveDislikes.has(track.id) && track.access !== 'preview' && track.access !== 'blocked' && !['SNIP', 'BLOCK'].includes(track.policy || ''))
     if (!allowed.length) throw new Error('No playable radio seeds')
@@ -236,7 +244,8 @@ export const api = {
   waveDisliked: (trackId: number) => preview ? Promise.resolve(previewWaveDislikes.has(trackId)) : invoke<boolean>('wave_disliked', { trackId }),
   waveDislikes: () => preview ? Promise.resolve([...previewWaveDislikes].flatMap(id => { const track = previewFeedbackTracks.get(id); return track ? [track] : [] })) : invoke<Track[]>('wave_dislikes'),
   waveDislike: (track: Track, disliked: boolean) => {
-    if (!preview) return invoke<void>('wave_dislike', { track, disliked })
+    const log = () => recordAction('track',track.id,track.title,disliked ? ['Дизлайк','Disliked']:['Убран дизлайк','Removed dislike'])
+    if (!preview) return invoke<void>('wave_dislike', { track, disliked }).then(log)
     previewFeedbackTracks.set(track.id, track)
     if (disliked) {
       previewWaveDislikes.add(track.id)
@@ -249,6 +258,7 @@ export const api = {
       previewPlayer = { ...previewPlayer, queue, current: index >= 0 ? index : null, isPlaying: index >= 0 && previewPlayer.isPlaying,
         ...(current?.id === track.id ? { positionMs: 0, durationMs: next?.duration || 0 } : {}) }
     } else previewWaveDislikes.delete(track.id)
+    log()
     return Promise.resolve()
   },
   downloadOfflineTrack: (track: Track) => {
@@ -314,22 +324,28 @@ export const api = {
     return preview ? (window.open(raw, '_blank', 'noopener,noreferrer'), Promise.resolve()) : invoke<void>('open_release_notes', { raw })
   },
   vibeSearch: (query: string) => preview ? Promise.reject<Track[]>(new Error('PREVIEW_SEARCH')) : invoke<Track[]>('vibe_search', { query }),
-  repost: (kind: 'track' | 'playlist', id: number, active: boolean) => {
-    if (!preview) return afterChange(invoke<void>('repost', { kind, id, active }), kind === 'track' ? 'tracks:reposts' : 'playlists:reposts')
+  repost: (kind: 'track' | 'playlist', id: number, active: boolean, title = '') => {
+    const log = () => recordAction(kind,id,title,active?['Репост','Reposted']:['Убран репост','Removed repost'])
+    if (!preview) return afterChange(invoke<void>('repost', { kind, id, active }), kind === 'track' ? 'tracks:reposts' : 'playlists:reposts').then(log)
     if (kind === 'track') { if (active) previewReposts.add(id); else previewReposts.delete(id) }
     else { if (active) previewRepostedPlaylists.add(id); else previewRepostedPlaylists.delete(id) }
+    log()
     return Promise.resolve()
   },
-  likePlaylist: (id: number, liked: boolean) => {
-    if (!preview) return afterChange(invoke<void>('like_playlist', { id, liked }), 'playlists:liked')
+  likePlaylist: (id: number, liked: boolean, title = '') => {
+    const log = () => recordAction('playlist',id,title,liked?['В медиатеку','Saved']:['Из медиатеки','Removed from library'])
+    if (!preview) return afterChange(invoke<void>('like_playlist', { id, liked }), 'playlists:liked').then(log)
     if (liked) previewLikedPlaylists.add(id); else previewLikedPlaylists.delete(id)
+    log()
     return Promise.resolve()
   },
   following: () => preview ? Promise.resolve<Data<User[]>>({ status: 'ready', data: previewUsers.filter(user => previewFollowed.has(user.id)) }) : invoke<Data<User[]>>('following'),
   refreshFollowing: () => preview ? Promise.resolve() : invoke<void>('refresh_following'),
-  setFollowed: (userId: number, followed: boolean) => {
-    if (!preview) return invoke<void>('set_followed', { userId, followed })
+  setFollowed: (userId: number, followed: boolean, username = '') => {
+    const log = () => recordAction('artist',userId,username,followed ? ['Подписка','Followed']:['Отписка','Unfollowed'])
+    if (!preview) return invoke<void>('set_followed', { userId, followed }).then(log)
     if (followed) previewFollowed.add(userId); else previewFollowed.delete(userId)
+    log()
     return Promise.resolve()
   },
   saveQueuePlaylist: async (title: string, trackIds: number[]) => {
@@ -444,9 +460,16 @@ export const api = {
     if (action === 'stop') previewPlayer.isPlaying = false
     return Promise.resolve()
   },
-  play: async (tracks: Track[], index: number, recommended = false) => {
+  play: async (tracks: Track[], index: number, recommended = false, collectionId = 0) => {
+    const request = beginCollection(collectionId)
+    const commit = () => {
+      if (request === useCollection.getState().request)
+        useCollection.setState({id:collectionId, tracks:new Set(collectionId ? tracks.map(track=>track.id):[]),pending:0})
+    }
     if (!preview) {
-      await invoke<void>('play_tracks', { tracks, index, recommended })
+      try { await invoke<void>('play_tracks', { tracks, index, recommended }) }
+      finally { if (request === useCollection.getState().request) useCollection.setState({pending:0}) }
+      commit()
       recordRecentPlay(tracks[index])
       return
     }
@@ -457,6 +480,7 @@ export const api = {
       if (index < 0) throw new Error('Track was excluded from recommendations')
     }
     previewPlayer = { ...previewPlayer, queue: [...tracks], current: index, waveActive: false, isPlaying: true, durationMs: tracks[index]?.duration || 0, positionMs: 0, abStartMs: null, abEndMs: null }
+    commit()
     recordRecentPlay(tracks[index])
   },
   enqueue: (track: Track, next = false) => {
@@ -510,9 +534,11 @@ export const api = {
   editTrack: (id: number, title: string, artist: string, description: string) => preview ? Promise.reject<Track>(new Error(previewText('Редактирование доступно после входа в SoundCloud', 'Editing is available after signing in to SoundCloud'))) : invoke<Track>('edit_track', { id, title, artist, description }),
   deleteTrack: (id: number) => preview ? Promise.reject<void>(new Error(previewText('Удаление доступно после входа в SoundCloud', 'Deleting is available after signing in to SoundCloud'))) : afterChange(invoke<void>('delete_track', { id }), 'tracks:uploads'),
   saveStorefront: (input: { id: number; title: string; kind: string; link: string; linkTitle: string; description: string; price: string }) => preview ? Promise.reject<void>(new Error(previewText('Витрина доступна после входа в SoundCloud', 'Storefront is available after signing in to SoundCloud'))) : invoke<void>('save_storefront', input),
-  setLiked: (trackId: number, liked: boolean) => {
-    if (!preview) return afterChange(invoke<void>('set_liked', { trackId, liked }), 'tracks:likes')
+  setLiked: (trackId: number, liked: boolean, title = '') => {
+    const log = () => recordAction('track',trackId, title || previewFeedbackTracks.get(trackId)?.title || '',liked ? ['Лайк','Liked']:['Убран лайк','Unliked'])
+    if (!preview) return afterChange(invoke<void>('set_liked', { trackId, liked }), 'tracks:likes').then(log)
     if (liked) { previewLikes.add(trackId); previewWaveDislikes.delete(trackId); previewLikedAt.set(trackId, Date.now() / 1000) } else previewLikes.delete(trackId)
+    log()
     return Promise.resolve()
   },
   connect: async () => { if (!preview) { clearLibraryCache(); await invoke<void>('connect_account') } },

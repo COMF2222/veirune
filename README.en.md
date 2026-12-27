@@ -8,8 +8,8 @@
 
 <p align="center">
   <a href="https://github.com/COMF2222/veirune/releases/latest"><strong>Download for Windows and Mac</strong></a> ·
-  <a href="https://fastcloud.comf.workers.dev/en/">Website and demo</a> ·
-  <a href="https://fastcloud.comf.workers.dev/en/changes">Release notes</a> ·
+  <a href="https://veirune.comf.workers.dev/en/">Website and demo</a> ·
+  <a href="https://veirune.comf.workers.dev/en/changes">Release notes</a> ·
   <a href="README.md">Русский</a>
 </p>
 
@@ -19,7 +19,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-242424" alt="MIT license"></a>
 </p>
 
-**Veirune is a free SoundCloud desktop client for Windows and macOS** with lyrics,
+**Veirune is a free SoundCloud desktop client for Windows and Linux** with lyrics,
 personal recommendations and a customisable interface. Listen to your
 favourite tracks, browse your library, import Spotify playlists and choose
 how your player looks — from the compact Airwave mini player to a full-screen
@@ -95,15 +95,14 @@ Performance profiles and a custom font help adapt the interface to your computer
 
 1. Open the [latest release](https://github.com/COMF2222/veirune/releases/latest)
    and download **`Veirune_…_x64-setup.exe`**, the full Windows x64 installer.
-   For Mac, choose **`Veirune_…_macos-aarch64.dmg`** (Apple Silicon) or
-   **`Veirune_…_macos-x86_64.dmg`** (Intel), open the DMG and drag the app to Applications.
+   On Linux x64, choose the **.deb** or **AppImage** package.
 2. Install Veirune and sign in to your SoundCloud account in your browser.
 3. Open your library, choose a track or start My Wave.
 
 Install new versions from within the app. The **Read changes** button opens
 the release notes before you update.
 
-Want to see the interface first? [Try the browser player](https://fastcloud.comf.workers.dev/en/#interactive-player)
+Want to see the interface first? [Try the browser player](https://veirune.comf.workers.dev/en/#interactive-player)
 with its demo library.
 
 ## Before you install
@@ -129,14 +128,13 @@ it finds. [Read about the importer](docs/spotify-import.md).
 
 ### Which platforms are supported?
 
-Ready-to-use installers are available for **Windows x64** and **macOS 13+**
-(Apple Silicon and Intel), with Russian and English UI. Linux packages are not
-currently released. [Mac installation and testing](docs/macos.md).
+Download the desktop app for **Windows x64** and **Linux x64**. Both have a
+Russian and English interface.
 
 ## Help and contribute
 
-- [Documentation and installation](https://fastcloud.comf.workers.dev/en/docs)
-- [Frequently asked questions](https://fastcloud.comf.workers.dev/en/faq)
+- [Documentation and installation](https://veirune.comf.workers.dev/en/docs)
+- [Frequently asked questions](https://veirune.comf.workers.dev/en/faq)
 - [Report a bug or request a feature](https://github.com/COMF2222/veirune/issues)
 - [Source code, builds and architecture](docs/development.md)
 - [Release preparation](docs/releasing.md)

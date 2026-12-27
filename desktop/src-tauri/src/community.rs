@@ -6,6 +6,7 @@ use std::sync::OnceLock;
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Action {
+    Studio,
     Home,
     Role,
     Pick,
@@ -23,6 +24,11 @@ fn route(
             .ok_or_else(|| "invalid".to_owned())
     };
     match action {
+        Action::Studio => Ok((
+            reqwest::Method::POST,
+            "/v1/community/studio".into(),
+            Some(input.clone()),
+        )),
         Action::Home => Ok((reqwest::Method::GET, "/v1/community/home".into(), None)),
         Action::Role => Ok((reqwest::Method::GET, "/v1/community/role".into(), None)),
         Action::Pick => Ok((

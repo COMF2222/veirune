@@ -25,7 +25,7 @@ export function DislikedTracks({ filter = '' }: { filter?: string }) {
     if (busy !== null) return
     setBusy(track.id); setActionError('')
     try {
-      if (like) await api.setLiked(track.id, true)
+      if (like) await api.setLiked(track.id, true, track.title)
       else await api.waveDislike(track, false)
       await Promise.all(['wave-dislikes', 'wave-disliked', 'player', 'settings', 'tracks'].map(key => queryClient.invalidateQueries({ queryKey: [key] })))
     } catch (cause) { setActionError(String(cause)) }

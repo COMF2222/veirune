@@ -7,9 +7,9 @@
 <p align="center"><strong>Твоя музыка. Твой плеер. Твоё оформление.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/COMF2222/veirune/releases/latest"><strong>Скачать для Windows и Mac</strong></a> ·
-  <a href="https://fastcloud.comf.workers.dev/">Сайт и демо</a> ·
-  <a href="https://fastcloud.comf.workers.dev/changes">Что нового</a> ·
+  <a href="https://github.com/COMF2222/veirune/releases/latest"><strong>Скачать для Windows и Linux</strong></a> ·
+  <a href="https://veirune.comf.workers.dev/">Сайт и демо</a> ·
+  <a href="https://veirune.comf.workers.dev/changes">Что нового</a> ·
   <a href="README.en.md">English</a>
 </p>
 
@@ -19,7 +19,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-242424" alt="Лицензия MIT"></a>
 </p>
 
-**Veirune — бесплатный SoundCloud desktop-клиент для Windows и macOS** с текстами
+**Veirune — бесплатный SoundCloud desktop-клиент для Windows и Linux** с текстами
 песен, персональной волной и интерфейсом, который можно настроить под себя.
 Слушай любимые треки, открывай свою библиотеку, переноси плейлисты Spotify
 и выбирай, как выглядит твой плеер: от компактного Airwave до большого экрана
@@ -102,15 +102,14 @@
 
 1. Открой [последний релиз](https://github.com/COMF2222/veirune/releases/latest)
    и скачай **`Veirune_…_x64-setup.exe`** — полный установщик для Windows x64.
-   Для Mac выбери **`Veirune_…_macos-aarch64.dmg`** (Apple Silicon) или
-   **`Veirune_…_macos-x86_64.dmg`** (Intel), открой DMG и перенеси приложение в Applications.
+   Для Linux x64 выбери **`.AppImage`** или пакет **`.deb`** для Ubuntu 24.04 и совместимых систем.
 2. Установи Veirune и войди в свой SoundCloud-аккаунт через браузер.
 3. Открой библиотеку, выбери трек или запусти «Мою волну».
 
 Новые версии можно устанавливать прямо из приложения. Перед обновлением
 кнопка **«Прочитать изменения»** покажет, что появилось в доступной версии.
 
-Хочешь сначала посмотреть интерфейс? [Попробуй плеер на сайте](https://fastcloud.comf.workers.dev/#interactive-player)
+Хочешь сначала посмотреть интерфейс? [Попробуй плеер на сайте](https://veirune.comf.workers.dev/#interactive-player)
 с демонстрационной библиотекой.
 
 ## Несколько ответов перед установкой
@@ -136,14 +135,13 @@ SoundCloud. Доступность страницы входа SoundCloud в б�
 
 ### Какие системы поддерживаются?
 
-Готовые установщики публикуются для **Windows x64** и **macOS 13+**
-(Apple Silicon и Intel). Интерфейс доступен на русском и английском.
-Готовой сборки для Linux пока нет. [Установка и тестирование на Mac](docs/macos.md).
+Готовые установщики публикуются для **Windows x64** и **Linux x64**.
+Интерфейс доступен на русском и английском.
 
 ## Помощь и участие
 
-- [Документация и установка](https://fastcloud.comf.workers.dev/docs)
-- [Ответы на частые вопросы](https://fastcloud.comf.workers.dev/faq)
+- [Документация и установка](https://veirune.comf.workers.dev/docs)
+- [Ответы на частые вопросы](https://veirune.comf.workers.dev/faq)
 - [Сообщить об ошибке или предложить функцию](https://github.com/COMF2222/veirune/issues)
 - [Исходники, сборка и устройство приложения](docs/development.md)
 - [Подготовка релизов](docs/releasing.md)

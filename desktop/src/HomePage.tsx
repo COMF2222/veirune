@@ -1,3 +1,4 @@
+import {Transport} from './Transport'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -13,6 +14,8 @@ import { WaveGreeting } from './HomeGreeting'
 import { RemoteImage } from './RemoteImage'
 import { TrackActionMenu, openTrackContextMenu } from './TrackMenu'
 import { VolumeControl } from './VolumeControl'
+import { LiveShelf } from './Studio'
+import { CollectionPlay } from './CollectionPlay'
 import { WaveformBar } from './WaveformBar'
 import { Rail } from './Rail'
 import { KaraokeLine } from './KaraokeLine'
@@ -29,7 +32,7 @@ import {
 } from './types'
 
 type VibeTab = 'same' | 'deeper' | 'nearby'
-type ShelfTab = 'liked' | 'superliked' | 'releases' | 'artists' | 'playlists' | 'albums' | 'history'
+type ShelfTab = 'live' | 'liked' | 'superliked' | 'releases' | 'artists' | 'playlists' | 'albums' | 'history'
 type WaveLanguage = 'all' | 'ru' | 'en' | 'other'
 
 function trackLanguage(track: Track): WaveLanguage {
@@ -118,7 +121,7 @@ export function HomePage({
 
   const [shelfTab, setShelfTab] = useState<ShelfTab>(() => {
     const saved = localStorage.getItem('veirune:home-shelf-tab') as ShelfTab | null
-    return saved && ['liked', 'superliked', 'releases', 'artists', 'playlists', 'albums', 'history'].includes(saved)
+    return saved && ['live', 'liked', 'superliked', 'releases', 'artists', 'playlists', 'albums', 'history'].includes(saved)
       ? saved
       : 'liked'
   })
@@ -371,7 +374,7 @@ export function HomePage({
     if (!currentTrack) return
     const liked = !likedIdSet.has(currentTrack.id)
     try {
-      await api.setLiked(currentTrack.id, liked)
+      await api.setLiked(currentTrack.id, liked, currentTrack.title)
       applyLikedLocally(currentTrack, liked)
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['settings'] }),
@@ -387,7 +390,7 @@ export function HomePage({
     const added = useSuperlikes.getState().toggleSuperlike(currentTrack)
     if (added && !likedIdSet.has(currentTrack.id)) {
       try {
-        await api.setLiked(currentTrack.id, true)
+        await api.setLiked(currentTrack.id, true, currentTrack.title)
         applyLikedLocally(currentTrack, true)
         await Promise.all([
           queryClient.invalidateQueries({ queryKey: ['settings'] }),
@@ -600,6 +603,7 @@ export function HomePage({
 
                 <WaveformBar
                   track={currentTrack}
+                  plain={settings?.seek_style === 'line'}
                   positionMs={player?.positionMs || 0}
                   durationMs={totalMs}
                   showCenterTime
@@ -637,7 +641,7 @@ export function HomePage({
                 </div>
               </div>
 
-              <div className="v-deck-transport">
+              <Transport layout="deck">
                 <button
                   type="button"
                   className={`icon-button ${player?.shuffle ? 'on' : ''}`}
@@ -685,7 +689,7 @@ export function HomePage({
                   <Repeat2 size={17} />
                   {player?.repeat === 'One' && <span className="v-repeat-dot">1</span>}
                 </button>
-              </div>
+              </Transport>
             </>
           ) : (
             <div className="v-deck-idle">
@@ -924,6 +928,7 @@ export function HomePage({
                 ['liked', t('Любимые треки', 'Liked tracks'), 0],
                 ['superliked', t('Суперлайки', 'Superlikes'), superlikes.length],
                 ['releases', t('Новые релизы', 'New releases'), unheardReleases.length],
+                ['live', t('Сейчас слушают', 'Listening now'), 0],
                 ['artists', t('Артисты', 'Artists'), 0],
                 ['playlists', t('Любимые плейлисты', 'Liked playlists'), 0],
                 ['albums', t('Альбомы', 'Albums'), albumLists.length],
@@ -1081,6 +1086,7 @@ function ShelfStrip({
     )
   }
 
+  if (tab === 'live') return <LiveShelf english={english}/>
   if (tab === 'liked') {
     if (likedLoading && !likedTracks.length) return <p className="v-shelf-empty"><LoaderCircle size={15} className="spin" /> {t('Загружаем любимые треки…', 'Loading liked tracks…')}</p>
     return renderTrackStrip(likedTracks, t('Лайкнутых треков пока нет', 'No liked tracks yet'))
@@ -1139,6 +1145,7 @@ function ShelfStrip({
               </div>
               <strong className="v-shelf-card-title">{list.title}</strong>
             </button>
+            <CollectionPlay list={list} english={english}/>
             {list.user?.id ? (
               <button
                 type="button"

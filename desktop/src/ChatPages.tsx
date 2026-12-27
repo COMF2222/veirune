@@ -1,3 +1,4 @@
+import { StyledName } from './Studio'
 import './chat.css'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -54,7 +55,7 @@ export function ChatSidebarButton({ english }: { english: boolean }) {
       queryClient.removeQueries({ predicate: query => (query.queryKey[0] === 'chat' || query.queryKey[0] === 'chat-reports') && query.queryKey[1] !== session.id })
     }
   }, [session.id, queryClient])
-  const { data } = useQuery({ queryKey: ['chat', session.id, 'inbox'], queryFn: () => api.chat<ChatInbox>('inbox'), enabled: session.ready, retry: 1, refetchInterval: () => document.visibilityState === 'visible' ? page === 'messages' ? false : 15_000 : false })
+  const { data } = useQuery({ queryKey: ['chat', session.id, 'inbox'], queryFn: () => api.chat<ChatInbox>('inbox'), enabled: session.ready, retry: 1, refetchOnWindowFocus:'always',refetchOnReconnect:'always',refetchIntervalInBackground:true, refetchInterval: () => document.visibilityState === 'visible' ? page === 'messages' ? false : 15_000 : 30000 })
   return <button className={`nav-item ${page === 'messages' ? 'active' : ''}`} title={english ? 'Chats' : 'Чаты'} onClick={() => setPage('messages')}><MessageCircle size={19} /><span>{english ? 'Chats' : 'Чаты'}</span>{!!data?.unread && <small className="chat-badge">{data.unread > 99 ? '99+' : data.unread}</small>}</button>
 }
 
@@ -434,14 +435,15 @@ export function MessagesPage() {
   const scroller = useRef<HTMLDivElement>(null), stick = useRef(true), prepend = useRef<number | null>(null)
   const read = useRef(0)
   const composer = useRef<HTMLTextAreaElement>(null), composerFocusPending = useRef(true)
-  const page = useQuery({ queryKey: ['chat', session.id, 'messages', activeKey], enabled: session.ready && !!threadId && !!activeKey, retry: 1,
+  const page = useQuery({ queryKey: ['chat', session.id, 'messages', activeKey], enabled: session.ready && !!threadId && !!activeKey, retry: 1, refetchOnMount:'always',refetchOnWindowFocus:'always',refetchOnReconnect:'always',
     queryFn: async () => {
       const after = cursor.current.owner === session.id && cursor.current.thread === activeKey ? cursor.current.after : 0
       const result = threadKind === 'group'
         ? await api.chat<ChatPage>('group_messages', { groupId: threadId, after })
         : await api.chat<ChatPage>('messages', { threadId, after })
       return { page: result, initial: after === 0, owner: session.id, thread: activeKey }
-    }, refetchInterval: () => document.visibilityState === 'visible' ? 3000 : false })
+    }, refetchInterval: query => document.visibilityState !== 'visible' ? false
+      : query.state.data?.page.hasMore && !query.state.data.initial && query.state.data.page.messages.length ? 300 : 3000 })
   useEffect(() => { composerFocusPending.current = true }, [activeKey, session.id])
   useEffect(() => {
     if (!composerFocusPending.current || !activeKey || !session.ready || !page.data?.page.canSend || sending || musicMode !== null || reportOpen || groupOpen) return
@@ -599,12 +601,12 @@ export function MessagesPage() {
           const selected = item.id === threadId && itemKind === threadKind
           return <button className={`chat-list-person ${selected ? 'active' : ''}`} key={`${itemKind}:${item.id}`} onClick={() => selectConversation(item.id, itemKind)}>
             <Avatar person={item.peer} group={itemKind === 'group'} />
-            <span><strong>{conversationName(item)}{itemKind === 'group' && item.memberCount ? ` · ${item.memberCount}` : ''}</strong><small>{lastPreview(item)}</small></span>
+            <span><strong><StyledName name={conversationName(item)} id={itemKind === 'group' ? undefined : item.peer?.id}/>{itemKind === 'group' && item.memberCount ? ` · ${item.memberCount}` : ''}</strong><small>{lastPreview(item)}</small></span>
             {!!item.unread && <b className="chat-badge">{item.unread}</b>}
           </button>
         })}
         <h3>{t('Начать диалог', 'Start a conversation')}</h3>
-        {contacts.isPending ? <LoaderCircle className="spin" /> : visibleContacts.map(person => <button className="chat-list-person" key={person.id} onClick={() => void choose(person)}><Avatar person={person} /><span><strong>{person.username}</strong><small>Veirune</small></span><Plus size={16} /></button>)}
+        {contacts.isPending ? <LoaderCircle className="spin" /> : visibleContacts.map(person => <button className="chat-list-person" key={person.id} onClick={() => void choose(person)}><Avatar person={person} /><span><strong><StyledName id={person.id} name={person.username}/></strong><small>Veirune</small></span><Plus size={16} /></button>)}
         {!visibleContacts.length && !contacts.isPending && <p>{t('Здесь появятся друзья, с которыми вы взаимно подписаны в SoundCloud. Для переписки обоим нужен обновлённый Veirune.', 'Friends you mutually follow on SoundCloud will appear here. Both of you need an up-to-date Veirune app to chat.')}</p>}
         {(contacts.error || contacts.data?.degraded) && <button className="text-button" onClick={() => void contacts.refetch()}>{t('Не удалось проверить все подписки. Повторить', 'Could not check all follows. Retry')}</button>}
         {!!contacts.data?.blocked.length && <details><summary>{t('Заблокированные', 'Blocked users')}</summary>{contacts.data.blocked.map(person => <button key={person.id} className="text-button" onClick={() => void api.chat('block', { peerId: person.id, blocked: false }).then(invalidate).catch(cause => setIssue(chatError(cause, !!english)))}>{person.username} · {t('Разблокировать', 'Unblock')}</button>)}</details>}
@@ -612,7 +614,7 @@ export function MessagesPage() {
       <section className="chat-conversation">{active ? <>
         <header className="chat-header">
           <button className="icon-button chat-back" aria-label={t('Все диалоги', 'All conversations')} onClick={() => useChat.getState().select(null)}><ArrowLeft size={17} /></button>
-          {threadKind === 'group' ? <div className="chat-peer chat-peer-group"><Avatar group /><span className="chat-peer-text"><strong>{group?.title || t('Группа', 'Group')}</strong><small>{group?.memberCount || 0} {t('участников', 'members')}</small></span></div> : <button className="chat-peer" onClick={() => peer && useApp.getState().openArtist(peer.id, peer.username)}>{peer && <Avatar person={peer} />}<strong>{peer?.username || t('Диалог', 'Conversation')}</strong></button>}
+          {threadKind === 'group' ? <div className="chat-peer chat-peer-group"><Avatar group /><span className="chat-peer-text"><strong>{group?.title || t('Группа', 'Group')}</strong><small>{group?.memberCount || 0} {t('участников', 'members')}</small></span></div> : <button className="chat-peer" onClick={() => peer && useApp.getState().openArtist(peer.id, peer.username)}>{peer && <Avatar person={peer} />}<strong><StyledName id={peer?.id} name={peer?.username || t('Диалог', 'Conversation')}/></strong></button>}
           <div>
             {threadKind === 'group' ? <button className="icon-button" title={t('Выйти из группы', 'Leave group')} aria-label={t('Выйти из группы', 'Leave group')} onClick={() => void leaveGroup()}><LogOut size={17} /></button> : <>
               <button className="icon-button" title={t('Убрать диалог в архив', 'Archive conversation')} aria-label={t('Убрать диалог в архив', 'Archive conversation')} onClick={() => void action('archive')}><Archive size={17} /></button>
@@ -625,14 +627,14 @@ export function MessagesPage() {
         <div className="chat-history" ref={scroller} aria-label={t('История диалога', 'Conversation history')} onScroll={() => { const el = scroller.current; if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 70; markRead() }}>
           {feed.hasOlder && rows.length > 0 && <button className="text-button chat-older" disabled={olderBusy} onClick={() => void older()}>{t('Ранние сообщения', 'Earlier messages')}</button>}{page.isPending && <LoaderCircle className="spin" />}{page.error && <p role="alert">{chatError(page.error, !!english)}</p>}
           {rows.map(row => <article key={row.id} className={`chat-message ${row.senderId === session.id ? 'mine' : ''}`}><div className="chat-bubble">
-            {threadKind === 'group' && row.senderId !== session.id && row.sender && <small className="chat-sender-name">{row.sender.username}</small>}
+            {threadKind === 'group' && row.senderId !== session.id && row.sender && <small className="chat-sender-name"><StyledName id={row.sender.id} name={row.sender.username}/></small>}
             {row.text && <ChatText text={row.text} english={!!english} />}{row.attachment && <MusicCard item={row.attachment} english={!!english} />}
             <small className="chat-message-time">{new Date(row.createdAt).toLocaleString(english ? 'en-US' : 'ru-RU', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}{row.senderId === session.id && <span title={threadKind === 'group' ? t('Отправлено', 'Sent') : row.id <= (page.data?.page.peerReadId || 0) ? t('Прочитано', 'Read') : t('Отправлено', 'Sent')}>{threadKind !== 'group' && row.id <= (page.data?.page.peerReadId || 0) ? <CheckCheck size={13} /> : t('Отправлено', 'Sent')}</span>}</small>
           </div></article>)}
         </div>
         <form className="chat-compose" onSubmit={event => { event.preventDefault(); void send() }}>
           {draft.attachment && <div className="chat-draft-music">{draft.attachment.artworkUrl ? <RemoteImage src={draft.attachment.artworkUrl} pixels={80} alt="" /> : <Music2 size={17} />}<span><strong>{draft.attachment.title}</strong><small>{draft.attachment.artist}</small></span><button type="button" className="icon-button" disabled={sending} aria-label={t('Убрать вложение', 'Remove attachment')} onClick={() => activeKey && useChat.getState().edit(activeKey, { attachment: null, nonce: null })}><X size={16} /></button></div>}
-          {page.data && !page.data.page.canSend && <p>{t('Чтобы отправлять сообщения, нужна взаимная подписка и доступ к чату.', 'Mutual following and chat access are required to send messages.')}</p>}
+          {page.data && !page.isFetching && page.data.thread === activeKey && !page.data.page.canSend && <p>{t('Чтобы отправлять сообщения, нужна взаимная подписка и доступ к чату.', 'Mutual following and chat access are required to send messages.')}</p>}
           <div className="chat-compose-row">
             <button type="button" className="icon-button" disabled={sending || !page.data?.page.canSend} aria-label={t('Добавить музыку', 'Add music')} title={t('Добавить музыку', 'Add music')} onClick={() => setMusicMode('attach')}><Music2 size={19} /></button>
             <textarea ref={composer} disabled={sending || !page.data?.page.canSend} maxLength={4000} aria-label={t('Сообщение', 'Message')} placeholder={threadKind === 'group' ? t('Напиши группе…', 'Message the group…') : t('Напиши сообщение…', 'Write a message…')} value={draft.text} onChange={event => activeKey && useChat.getState().edit(activeKey, { text: event.target.value, nonce: null })} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send() } }} />
@@ -648,7 +650,7 @@ export function MessagesPage() {
       <input aria-label={t('Название группы', 'Group name')} placeholder={t('Название группы…', 'Group name…')} maxLength={80} value={groupName} onChange={event => setGroupName(event.target.value)} />
       <div className="chat-group-members">{contacts.isPending ? <LoaderCircle className="spin" /> : (contacts.data?.contacts || []).map(person => {
         const selected = groupMembers.includes(person.id)
-        return <label key={person.id} className={selected ? 'selected' : ''}><input type="checkbox" checked={selected} onChange={event => setGroupMembers(list => event.target.checked ? [...list, person.id] : list.filter(id => id !== person.id))} /><Avatar person={person} /><strong>{person.username}</strong></label>
+        return <label key={person.id} className={selected ? 'selected' : ''}><input type="checkbox" checked={selected} onChange={event => setGroupMembers(list => event.target.checked ? [...list, person.id] : list.filter(id => id !== person.id))} /><Avatar person={person} /><strong><StyledName id={person.id} name={person.username}/></strong></label>
       })}{!contacts.isPending && !contacts.data?.contacts.length && <p>{t('Нужен хотя бы один друг с чатами Veirune.', 'You need at least one friend with Veirune chats.')}</p>}</div>
       {groupIssue && <p className="error-text" role="alert">{groupIssue}</p>}
       <div className="chat-group-actions"><button type="button" className="primary-button" disabled={groupBusy || !groupName.trim() || !groupMembers.length} onClick={() => void createGroup()}>{groupBusy ? <LoaderCircle className="spin" size={17} /> : <Users size={16} />} {t('Создать группу', 'Create group')}</button></div>

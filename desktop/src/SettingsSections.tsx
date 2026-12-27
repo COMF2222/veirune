@@ -5,7 +5,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from './api'
 import type { Settings } from './types'
 import { ThemePresets } from './AppImprovements'
-import { PlaybackOptions } from './PersonalPages'
+import { MediaLanguage } from './MediaLanguage'
+import { LayoutOptions, PlaybackOptions } from './PersonalPages'
 import { ThemeSettings } from './ThemeSettings'
 import { ColorPicker } from './ColorPicker'
 import { ImportRecovery } from './ImportRecovery'
@@ -104,7 +105,9 @@ export function SettingsSections({ section, settings, update, showDeveloperSetti
         <input type="checkbox" checked={settings.cover_colors !== false && !settings.background_image} disabled={!!settings.background_image} onChange={event => void update('cover_colors', event.target.checked)} />
       </label>
     </div>
+    <LayoutOptions settings={settings} update={update} />
     <ThemePresets settings={settings} />
+    <MediaLanguage english={settings.language === 'English'} />
     <details className="settings-more">
       <summary>{t('Интерфейс, подложки и шрифт', 'Interface, surfaces and font')}</summary>
       <ThemeSettings settings={settings} update={update} />
