@@ -18,6 +18,8 @@ mod import_yandex;
 mod link;
 mod media;
 mod web_media;
+mod recognition;
+mod mini;
 mod offline;
 mod appearance;
 mod diagnostics;
@@ -425,6 +427,7 @@ impl<T: Serialize> From<Slot<T>> for Data<T> {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct PlayerView {
+    next_index: Option<usize>,
     web_playback: Option<player::WebPlaybackView>,
     can_undo_queue: bool,
     sleep_remaining_ms: Option<u64>,
@@ -506,7 +509,7 @@ impl AppState {
                 rt.handle().clone(),
             ));
             player.attach();
-            player.enable_web_playback();
+            player.set_web_playback(settings.protected_playback);
             player.set_autoplay(settings.autoplay);
             player.set_crossfade_curve(settings.crossfade_curve);
             player.set_audio_preferences(settings.normalization, settings.crossfade_ms, settings.gapless);
@@ -999,6 +1002,7 @@ async fn player_state(
     }
     let track_id = current.current.and_then(|index| current.queue.get(index)).map(|track| track.id);
     let mut view = PlayerView {
+        next_index: current.current.and_then(|idx| current.order.iter().position(|&n| n == idx)).and_then(|pos| current.order.get(pos + 1)).copied(),
         web_playback: web_playback.clone(),
         can_undo_queue,
         sleep_remaining_ms,
@@ -2533,6 +2537,8 @@ fn transport(
         "ab_clear" => player.clear_ab_loop(),
         "seek" => player.seek_ms(value.unwrap_or_default().max(0.0) as u64),
         "volume" => player.set_volume(value.unwrap_or_default().clamp(0.0, 1.0)),
+        "pitch" => player.output.set_pitch(value),
+        "spatial" => player.output.set_spatial(value.unwrap_or_default() > 0.5),
         "speed" => player.set_playback_speed(value.unwrap_or(1.0)),
         "skip_to" => {
             player.skip_to(index.ok_or("Missing queue index")?);
@@ -3039,6 +3045,12 @@ fn set_setting(
     let mut settings = state.settings.lock();
     match key.as_str() {
         "normalization" => settings.normalization = value.as_bool().ok_or("Expected true or false")?,
+        "protected_playback" => {
+            settings.protected_playback = value.as_bool().ok_or("Expected true or false")?;
+            if let Some(player) = &state.player {
+                player.set_web_playback(settings.protected_playback);
+            }
+        }
         "gapless" => settings.gapless = value.as_bool().ok_or("Expected true or false")?,
         "crossfade_curve" => settings.crossfade_curve = serde_json::from_value(value.clone()).map_err(|_| "Invalid transition curve")?,
         "seek_style" => settings.seek_style = serde_json::from_value(value.clone()).map_err(|_| "Invalid seek style")?,
@@ -3233,7 +3245,7 @@ fn set_setting(
                 if mini && !settings.winamp_window {
                     record_main_window_bounds(&window, &mut settings)?;
                 }
-                resize_player_window(&window, mini, settings.main_window_bounds)?;
+                resize_player_window(&window, mini, settings.winamp_shade, settings.main_window_bounds)?;
             }
             settings.winamp_window = mini;
         }
@@ -3247,7 +3259,11 @@ fn set_setting(
             settings.winamp_skin = None;
         }
         "winamp_shade" => {
-            settings.winamp_shade = value.as_bool().ok_or("Expected true or false")?
+            let compact = value.as_bool().ok_or("Expected true or false")?;
+            if settings.winamp_window && let Some(window) = app.get_webview_window("main") {
+                resize_player_window(&window, true, compact, settings.main_window_bounds)?;
+            }
+            settings.winamp_shade = compact;
         }
         "winamp_eq_window" => {
             settings.winamp_eq_window = value.as_bool().ok_or("Expected true or false")?
@@ -3929,6 +3945,7 @@ fn record_main_window_bounds(
 fn resize_player_window(
     window: &tauri::WebviewWindow,
     mini: bool,
+    compact: bool,
     saved_bounds: Option<config::MainWindowBounds>,
 ) -> Result<(), String> {
     if mini {
@@ -3937,14 +3954,15 @@ fn resize_player_window(
             .map_err(|error| error.to_string())?;
         window.unmaximize().map_err(|error| error.to_string())?;
         window
-            .set_min_size(Some(tauri::LogicalSize::new(420.0, 104.0)))
+            .set_min_size(Some(tauri::LogicalSize::new(388.0, if compact { 118.0 } else { 264.0 })))
             .map_err(|error| error.to_string())?;
         window
-            .set_size(tauri::LogicalSize::new(420.0, 104.0))
+            .set_size(tauri::LogicalSize::new(388.0, if compact { 118.0 } else { 264.0 }))
             .map_err(|error| error.to_string())?;
         window.set_resizable(false).map_err(|error| error.to_string())?;
         window.set_maximizable(false).map_err(|error| error.to_string())?;
     } else {
+        mini::reset(window);
         window.set_resizable(true).map_err(|error| error.to_string())?;
         window.set_maximizable(true).map_err(|error| error.to_string())?;
         window
@@ -4101,14 +4119,14 @@ pub fn run() {
             // account database, credentials, audio cache or arbitrary files.
             app.asset_protocol_scope().allow_directory(app.state::<AppState>().image_cache.directory(), false)?;
             app.manage(update_events::Subscription::default());
-            let (mini, saved_bounds) = {
+            let (mini, compact, saved_bounds) = {
                 let state = app.state::<AppState>();
                 let settings = state.settings.lock();
-                (settings.winamp_window, settings.main_window_bounds)
+                (settings.winamp_window, settings.winamp_shade, settings.main_window_bounds)
             };
             if mini {
                 if let Some(window) = app.get_webview_window("main") {
-                    resize_player_window(&window, true, saved_bounds)?;
+                    resize_player_window(&window, true, compact, saved_bounds)?;
                 }
             } else {
                 if let (Some(window), Some(bounds)) = (app.get_webview_window("main"), saved_bounds) {
@@ -4151,6 +4169,14 @@ pub fn run() {
                 tauri_plugin_global_shortcut::Builder::new()
                     .with_handler(move |app, shortcut, event| {
                         if event.state() != ShortcutState::Pressed {
+                            return;
+                        }
+                        if *shortcut == Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyK) {
+                            // The plugin calls handlers while holding the hotkey map.
+                            // Defer unregistering until the callback has returned.
+                            if let Some(window) = app.get_webview_window("main") {
+                                tauri::async_runtime::spawn_blocking(move || mini::restore(&window));
+                            }
                             return;
                         }
                         let Some((_, action)) = hotkeys.iter().find(|(key, _)| key == shortcut)
@@ -4276,6 +4302,10 @@ pub fn run() {
             player_state,
             watch_web_playback,
             web_playback_report,
+            mini::mini_style,
+            recognition::capture_output,
+            recognition::cancel_capture,
+            recognition::identify_signature,
             discord_presence_status,
             set_discord_lyric,
             image_data,
@@ -4395,6 +4425,7 @@ pub fn run() {
 
 fn show_window(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
+        mini::restore(&window);
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();

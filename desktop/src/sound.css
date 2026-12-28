@@ -1,0 +1,44 @@
+.now-playing .vr-sound-chip{display:flex;align-items:center;justify-content:center;align-self:center;gap:7px;background:#1f1f22e8;color:white;border:1px solid #ffffff24;border-radius:20px;padding:7px 15px;margin:6px auto 0;font-size:12px;font-weight:600;cursor:pointer}
+.vr-sound{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);z-index:2101;width:min(760px,96vw);max-height:94vh;overflow:auto;box-sizing:border-box;padding:21px 23px 24px;color:#faf8f8;background:radial-gradient(ellipse at 10% 0%,#332521,transparent 58%),linear-gradient(155deg,#1f1f23,#16161a);border:1px solid #ffffff29;border-radius:24px;box-shadow:0 24px 96px #0009;--orange:#ff763d;--stroke:#ffffff17}
+.vr-sound header,.vr-sound h3,.vr-sound button,.vr-s-pills,.vr-s-pre{display:flex;align-items:center;gap:8px}
+.vr-sound h2{margin:0;font-size:19px}
+.vr-sound header{margin-bottom:18px}
+.vr-sound header span{font-size:10px;padding:2px 6px;border:1px solid #ffffff24;border-radius:5px;color:#cec8c8}
+.vr-sound header button:first-of-type,.vr-sound h3 b,.vr-sound .vr-switch{margin-left:auto}
+.vr-sound h3{margin:0 0 10px;color:#c5c0c3;font-size:13px;font-weight:600;height:25px}
+.vr-sound h3 b{color:#faf8f7}
+.vr-sound p{font-size:12px;color:#ffad7d}
+.vr-sound section{min-width:0}
+.vr-sound button{color:#e0dbdb;cursor:pointer;justify-content:center;white-space:nowrap;font-size:12px;font-weight:550;min-height:28px;padding:5px 11px;background:#ffffff04;border:1px solid var(--stroke);border-radius:16px}
+.vr-sound button:hover{background:#ffffff0f;color:white}
+.vr-sound button[aria-pressed=true]{color:#ff985c;border-color:#ff783b66;background:#fc723119}
+.vr-sound button:disabled,.vr-sound input:disabled{opacity:.42;cursor:default}
+.vr-sound header button:last-child{padding:7px;border-radius:11px}
+.vr-s-top,.vr-s-bottom{display:grid;grid-template-columns:245px 1fr;gap:20px}
+.vr-s-tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;height:246px}
+.vr-s-tiles button{flex-direction:column;justify-content:space-between;padding:15px 3px 11px;gap:6px;border-radius:15px;font-size:11.5px}
+.vr-s-tiles button svg{width:93%;height:62px;color:#ff925299}
+.vr-s-tiles button[aria-pressed=true] svg{color:#ff7c42}
+.vr-s-tiles button:first-child svg{color:#c7c3c4}
+.vr-sound button.vr-switch{width:44px;background:#ffffff20;border:none;min-height:24px;padding:3px;justify-content:flex-start}
+.vr-switch i{width:18px;height:18px;border-radius:50%;background:white}
+.vr-switch[aria-checked=true]{background:#f56826!important}
+.vr-switch[aria-checked=true] i{margin-left:auto}
+.vr-s-eq{position:relative;display:grid;grid-template-columns:repeat(10,1fr);height:183px;grid-template-rows:minmax(0,1fr);margin-bottom:32px;background:linear-gradient(transparent 49.7%,#ffffff15 50%,transparent 50.3%),#1011155e;border-radius:17px;border:1px solid var(--stroke)}
+.vr-s-eq svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.vr-s-eq label{position:relative;min-height:0;text-align:center;min-width:0}
+.vr-s-eq label small{position:absolute;bottom:-21px;left:0;width:100%;font-size:10.5px;color:#b1acaf}
+.vr-sound .vr-s-eq input[type=range]{appearance:none;display:block;writing-mode:vertical-lr;direction:rtl;position:absolute;inset:0;min-height:0;min-width:0;width:100%;height:100%;padding:4px 0;margin:0;box-sizing:border-box;cursor:ns-resize;background:transparent;border:none}
+.vr-sound .vr-s-eq input::-webkit-slider-thumb{appearance:none;width:11px;height:11px;border:2px solid #ff733c;background:#211e20;border-radius:50%}
+.vr-sound .vr-s-eq input:hover::-webkit-slider-thumb{background:var(--orange)}
+.vr-s-pills{gap:5px;max-width:100%;overflow-x:auto;scrollbar-width:thin;padding-bottom:2px}
+.vr-s-top .vr-s-pills button{font-size:11px;padding:5px 8px}
+.vr-s-pills button{padding:5px 10px;font-size:11.5px}
+.vr-s-bottom{margin-top:19px;padding-top:16px;border-top:1px solid var(--stroke);grid-template-columns:repeat(2,minmax(0,1fr));gap:15px 26px}
+.vr-s-bottom h3{margin-bottom:6px}
+.vr-s-bottom h3 button{min-height:20px;padding:2px 7px;font-size:11px}
+.vr-s-bottom input[type=range],.vr-s-pre input{display:block;width:100%;height:16px;padding:0;accent-color:var(--orange);margin:7px 0 11px;cursor:pointer}
+.vr-s-pre{margin-top:12px;font-size:12px;color:#e5e0dc}
+.vr-s-pre input{flex:1}
+.vr-s-bottom>section:last-child button{min-width:56px}
+@media(max-width:680px){.vr-s-top,.vr-s-bottom{grid-template-columns:1fr}.vr-s-tiles{height:170px}.vr-s-tiles button svg{height:32px}}

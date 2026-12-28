@@ -14,6 +14,8 @@ RELEASE_BASE = "https://github.com/COMF2222/veirune/releases"
 
 def manifests(dist: Path, version: str) -> None:
     tag = release_tag(version)
+    entries = json.loads((ROOT / "docs/release-notes.json").read_text(encoding="utf-8"))["releases"]
+    notes = next((entry for entry in entries if entry["version"] == version), None)
     for suffix, filename in (("setup", "latest.json"), ("update", "latest-light.json")):
         installer = dist / f"{asset_prefix(version)}_{version}_x64-{suffix}.exe"
         if not installer.is_file():
@@ -24,6 +26,8 @@ def manifests(dist: Path, version: str) -> None:
         manifest = {"version": version, "platforms": {"windows-x86_64": {
             "signature": signature, "url": f"{RELEASE_BASE}/download/{tag}/{installer.name}",
         }}}
+        if notes:
+            manifest["notes"] = json.dumps(notes, ensure_ascii=False)
         for arch in ("aarch64", "x86_64"):
             archive = dist / f"{asset_prefix(version)}_{version}_macos-{arch}-{suffix}.app.tar.gz"
             signature_path = archive.with_suffix(".gz.sig")
@@ -34,7 +38,7 @@ def manifests(dist: Path, version: str) -> None:
                     "signature": signature, "url": f"{RELEASE_BASE}/download/{tag}/{archive.name}",
                 }
         (dist / filename).write_text(
-            json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+            json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
         )
     lines = []
     for path in sorted(dist.iterdir()):

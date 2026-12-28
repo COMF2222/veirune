@@ -24,13 +24,35 @@ const requestAudioAccess: MediaKeyFunc = async (system, configurations) =>
 
 let active: ActiveSession | null = null
 
+// Reuse a healthy audio-only renderer across adjacent Windows tracks.
+// Hls.loadSource resets per-track sessions and requests a fresh licence.
+type Renderer = { audio: HTMLAudioElement; hls: Hls; systems: string }
+let idle: Renderer | null = null
+let release: number | undefined
+function releaseIdle() {
+  window.clearTimeout(release)
+  const previous = idle
+  idle = null
+  previous?.hls.destroy()
+  previous?.audio.removeAttribute('src')
+  previous?.audio.load()
+}
+
 function createSession(initial: WebPlaybackView): ActiveSession {
   const generation = initial.generation
   // Keep the audio element alive through the session without a rendered surface.
-  const audio = new Audio()
+  const systems = Object.keys(initial.source.license_paths).sort().join(',')
+  const cached = idle?.systems === systems && !idle.audio.error ? idle : null
+  if (cached) idle = null
+  releaseIdle()
+  const audio = cached?.audio ?? new Audio()
+  const controller = new AbortController()
+  const { signal } = controller
+  let failed = false
+  let removeHandlers = () => {}
   audio.preload = 'auto'
 
-  let hls: Hls | null = null
+  let hls: Hls | null = cached?.hls ?? null
   let disposed = false
   let terminal = false
   let seekRevision = -1
@@ -52,7 +74,7 @@ function createSession(initial: WebPlaybackView): ActiveSession {
   }
   const fail = (event = 'failed') => {
     if (terminal || disposed) return
-    terminal = true
+    failed = terminal = true
     audio.pause()
     report(event)
   }
@@ -60,8 +82,9 @@ function createSession(initial: WebPlaybackView): ActiveSession {
     latestView = view
     if (disposed || terminal || view.generation !== generation) return
     audio.volume = Math.max(0, Math.min(1, view.volume))
+    audio.preservesPitch = false
     audio.playbackRate = Math.max(.5, Math.min(2, view.speed))
-    if (audio.readyState >= 1 && seekRevision !== view.seekRevision) {
+    if (canPlay && audio.readyState >= 1 && seekRevision !== view.seekRevision) {
       seekRevision = view.seekRevision
       if (Math.abs(audio.currentTime * 1000 - view.seekMs) > 200) {
         audio.currentTime = Math.max(0, Math.min(view.seekMs / 1000, (audio.duration || Infinity) - .001))
@@ -81,21 +104,21 @@ function createSession(initial: WebPlaybackView): ActiveSession {
     }
   }
 
-  audio.addEventListener('loadedmetadata', () => applyVolume(latestView))
-  audio.addEventListener('canplay', () => report('ready'))
-  audio.addEventListener('playing', () => report('playing'))
+  audio.addEventListener('loadedmetadata', () => applyVolume(latestView), { signal })
+  audio.addEventListener('canplay', () => canPlay && report('ready'), { signal })
+  audio.addEventListener('playing', () => canPlay && report('playing'), { signal })
   audio.addEventListener('timeupdate', () => {
-    if (audio.readyState >= 3 && performance.now() - lastReport >= 250) {
+    if (canPlay && audio.readyState >= 3 && performance.now() - lastReport >= 250) {
       lastReport = performance.now()
       report('progress')
     }
-  })
+  }, { signal })
   audio.addEventListener('ended', () => {
-    if (terminal) return
+    if (!canPlay || terminal) return
     terminal = true
     report('ended')
-  })
-  audio.addEventListener('error', () => fail())
+  }, { signal })
+  audio.addEventListener('error', () => fail(), { signal })
 
   void import('hls.js').then(({ default: HlsPlayer }) => {
     if (disposed || latestView.generation !== generation) return
@@ -108,30 +131,38 @@ function createSession(initial: WebPlaybackView): ActiveSession {
       licenseUrl: url(path),
       ...(system === 'com.apple.fps' ? { serverCertificateUrl: url(path) } : {}),
     }]))
-    hls = new HlsPlayer({
+    hls ??= new HlsPlayer({
       enableWorker: false,
       emeEnabled: Object.keys(licenses).length > 0,
-      ...(windows ? { requestMediaKeySystemAccessFunc: requestAudioAccess } : {}),
+      ...(windows ? { requestMediaKeySystemAccessFunc: requestAudioAccess, useMediaCapabilities: false, defaultAudioCodec: 'mp4a.40.2', lowLatencyMode: false, startFragPrefetch: true } : {}),
       drmSystems,
       maxBufferLength: 20,
       maxMaxBufferLength: 30,
       backBufferLength: 10,
       licenseXhrSetup: (xhr, _url, context, challenge) => {
+        if (xhr.readyState === 0) xhr.open('POST', _url, true)
         xhr.setRequestHeader('Content-Type', context.keySystem === 'com.apple.fps' ? 'application/json' : 'application/octet-stream')
         return licenseChallenge(context.keySystem, challenge, context.decryptdata.uri)
       },
       licenseResponseCallback: (xhr, _url, context) => licenseResponse(context.keySystem, xhr.response),
     })
-    hls.on(HlsPlayer.Events.ERROR, (_event, details) => {
+    hls.config.drmSystems = drmSystems
+    const onError = (_event: unknown, details: import('hls.js').ErrorData) => {
       if (!details.fatal || disposed) return
       fail(details.response?.code === 429 || details.networkDetails?.status === 429 ? 'rate_limited' : 'failed')
-    })
-    hls.on(HlsPlayer.Events.MANIFEST_PARSED, () => {
+    }
+    const onParsed = () => {
       canPlay = true
       desiredPlaying = null
       applyVolume(latestView)
-    })
-    hls.attachMedia(audio)
+    }
+    hls.on(HlsPlayer.Events.ERROR, onError)
+    hls.on(HlsPlayer.Events.MANIFEST_PARSED, onParsed)
+    removeHandlers = () => {
+      hls?.off(HlsPlayer.Events.ERROR, onError)
+      hls?.off(HlsPlayer.Events.MANIFEST_PARSED, onParsed)
+    }
+    if (!cached) hls.attachMedia(audio)
     hls.loadSource(url(latestView.source.playlist_path))
     applyVolume(latestView)
   }).catch(() => fail())
@@ -141,7 +172,15 @@ function createSession(initial: WebPlaybackView): ActiveSession {
     apply: applyVolume,
     dispose: () => {
       disposed = true
+      controller.abort()
+      removeHandlers()
       audio.pause()
+      if (windows && systems && hls && canPlay && audio.mediaKeys && !audio.error && !failed) {
+        hls.stopLoad()
+        idle = { audio, hls, systems }
+        release = window.setTimeout(releaseIdle, 15000)
+        return
+      }
       hls?.destroy()
       audio.removeAttribute('src')
       audio.load()
@@ -167,5 +206,5 @@ export function startWebPlayback() {
   void invoke('watch_web_playback', { updates }).catch(() => {
     console.error('Could not subscribe to the native audio player')
   })
-  window.addEventListener('pagehide', () => applyPlayback(null), { once: true })
+  window.addEventListener('pagehide', () => { applyPlayback(null); releaseIdle() }, { once: true })
 }

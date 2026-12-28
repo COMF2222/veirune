@@ -79,6 +79,7 @@ pub struct Settings {
     pub seek_style: SeekStyle,
     #[serde(default = "default_true")]
     pub gapless: bool,
+    pub protected_playback: bool,
     pub theme: ThemeMode,
     /// Language used by the application interface.
     #[serde(default)]
@@ -337,6 +338,7 @@ impl Default for Settings {
             crossfade_curve: CrossfadeCurve::default(),
             seek_style: SeekStyle::default(),
             gapless: true,
+            protected_playback: true,
             theme: ThemeMode::Dark,
             language: Language::English,
             memory_profile: MemoryProfile::Balanced,

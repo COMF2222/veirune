@@ -6,7 +6,9 @@ import { listen } from '@tauri-apps/api/event'
 import { relaunch } from '@tauri-apps/plugin-process'
 import { check, type Update } from '@tauri-apps/plugin-updater'
 import { useQuery } from '@tanstack/react-query'
-import { RefreshCw, Sparkles } from 'lucide-react'
+import * as Dialog from '@radix-ui/react-dialog'
+import './releaseDialog.css'
+import { ArrowRight, Download, RefreshCw, Sparkles, X } from 'lucide-react'
 import { api } from './api'
 import { displayReleaseVersion, releaseIsNewer, startUpdatePolling } from './updatePolling'
 import { FASTCLOUD_SERVER_URL } from './server'
@@ -22,6 +24,7 @@ type UpdateState = {
   dismissedVersion: string
   checkNow: () => Promise<void>
   install: () => Promise<void>
+  show: () => void
   dismiss: () => void
 }
 
@@ -155,7 +158,7 @@ export function UpdateProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
-  return <Context.Provider value={{ version, available, checking, installing, progress, error, checked, dismissedVersion, checkNow, install, dismiss: () => setDismissedVersion(available?.version || '') }}>{children}</Context.Provider>
+  return <Context.Provider value={{ version, available, checking, installing, progress, error, checked, dismissedVersion, checkNow, install, show: () => setDismissedVersion(''), dismiss: () => setDismissedVersion(available?.version || '') }}>{children}</Context.Provider>
 }
 
 function useUpdater() {
@@ -165,26 +168,50 @@ function useUpdater() {
 }
 
 export function UpdateSidebarButton({ english, openSettings }: { english: boolean; openSettings: () => void }) {
-  const { available } = useUpdater()
+  const { available, show } = useUpdater()
   if (!available) return null
   const label = displayReleaseVersion(available.version)
-  return <button className="nav-item update-sidebar-button" onClick={openSettings} title={english ? `Update to ${label}` : `Обновить до ${label}`}>
+  return <button className="nav-item update-sidebar-button" onClick={()=>{openSettings();show()}} title={english ? `Update to ${label}` : `Обновить до ${label}`}>
     <span aria-hidden="true">↑</span><span>{english ? `Update available: ${label}` : `Доступно обновление ${label}`}</span>
   </button>
 }
 
 export function UpdateNotice({ english }: { english: boolean }) {
-  const { available, dismissedVersion, installing, progress, error, install, dismiss } = useUpdater()
+  const { version, available, dismissedVersion, installing, progress, error, install, dismiss } = useUpdater()
   if (!available || dismissedVersion === available.version) return null
   const label = displayReleaseVersion(available.version)
-  return <div className="update-notice" role="status">
-    <div><strong>{english ? `Veirune ${label} is available` : `Доступна новая версия Veirune ${label}`}</strong><span>{english ? 'You can install it now.' : 'Её можно установить прямо сейчас.'}</span>{error && <small role="alert">{error}</small>}</div>
-    <div className="update-actions">
-      <button className="primary-button" disabled={installing} onClick={() => void install()}>{installing ? english ? `Installing… ${progress == null ? '' : `${progress}%`}` : `Устанавливаем… ${progress == null ? '' : `${progress}%`}` : english ? 'Update now' : 'Обновить'}</button>
-      <ReleaseNotesButton version={available.version} english={english} />
-    </div>
-    <button className="icon-button" disabled={installing} aria-label={english ? 'Remind me next launch' : 'Напомнить при следующем запуске'} title={english ? 'Remind me next launch' : 'Напомнить при следующем запуске'} onClick={dismiss}>×</button>
-  </div>
+  const t = (ru:string,en:string) => english ? en : ru
+  const body = available.body || ''
+  let title = 'Veirune ' + label
+  let changes: string[] = []
+  try {
+    const notes = JSON.parse(body)[english ? 'en' : 'ru']
+    if (typeof notes.title === 'string') title = notes.title
+    if (Array.isArray(notes.changes)) changes = notes.changes.filter((line:unknown)=>typeof line==='string')
+  } catch {
+    changes = body.split('\n').map(line=>line.replace(/^[-*# ]+/, '').trim()).filter(Boolean)
+  }
+  return <Dialog.Root open onOpenChange={open=>{if(!open && !installing)dismiss()}}>
+    <Dialog.Portal>
+      <Dialog.Overlay className="vr-modal-shade"/>
+      <Dialog.Content className="vr-release" onEscapeKeyDown={e=>{if(installing)e.preventDefault()}}>
+        <header><span><Sparkles size={20}/></span><div>
+          <Dialog.Title>{t('Доступно обновление','Update available')}</Dialog.Title>
+          <Dialog.Description>{displayReleaseVersion(version)} <ArrowRight size={13}/> {label}</Dialog.Description>
+        </div><Dialog.Close disabled={installing} aria-label={t('Закрыть','Close')}><X size={17}/></Dialog.Close></header>
+        <section><h3>{title}</h3>
+          {changes.length ? <ul>{changes.map((line,i)=><li key={i}>{line}</li>)}</ul> : <ReleaseNotesButton version={available.version} english={english}/>}
+        </section>
+        {error && <p role="alert">{error}</p>}
+        {installing && <progress max={100} value={progress??undefined}/>}
+        <footer>
+          <Dialog.Close disabled={installing}>{t('Позже','Later')}</Dialog.Close>
+          <button disabled={installing} onClick={()=>void install()}><Download size={16}/>
+            {installing ? t('Установка','Installing')+(progress==null?'…':' '+progress+'%') : t('Установить и перезапустить','Install and restart')}</button>
+        </footer>
+      </Dialog.Content>
+    </Dialog.Portal>
+  </Dialog.Root>
 }
 
 function ReleaseNotesButton({ version, english }: { version: string; english: boolean }) {

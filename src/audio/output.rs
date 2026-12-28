@@ -97,6 +97,8 @@ pub struct OutputState {
     pub volume: f32,
     /// Playback rate. Resampling also shifts pitch; the UI labels this clearly.
     pub playback_speed: f32,
+    pub pitch_semitones: Option<f32>,
+    pub spatial: bool,
     /// Stereo balance, -1 hard left to 1 hard right. Applied with the volume.
     pub balance: f32,
     /// Fold both source channels to their average before volume/balance.
@@ -123,6 +125,8 @@ impl Default for OutputState {
             playing: false,
             volume: 0.8,
             playback_speed: 1.0,
+            pitch_semitones: None,
+            spatial: false,
             balance: 0.0,
             mono: false,
             eq_gains: [0.0; 10],
@@ -308,6 +312,7 @@ impl AudioOutput {
         let mut tapped: Vec<f32> = Vec::new();
 
         let stream_config = config.config();
+        let mut effects = super::effects::Effects::new(config_rate);
         let stream = device.build_output_stream(
             stream_config,
             move |data: &mut [f32], _| {
@@ -317,10 +322,12 @@ impl AudioOutput {
                 if state.track_seq != last_seq {
                     last_seq = state.track_seq;
                     eq.reset();
+                    effects.reset();
                     limiter = Limiter::new(config_rate as f32, state.limiter_threshold_db);
                     last_thresh = state.limiter_threshold_db;
                     stream_tap.clear();
                 }
+                let pitch_ratio = state.pitch_semitones.map(|steps| 2.0_f32.powf(steps / 12.0) / state.playback_speed).unwrap_or(1.0);
                 if eq.gains() != state.eq_gains {
                     eq.set_gains(state.eq_gains);
                 }
@@ -345,6 +352,7 @@ impl AudioOutput {
                     } else {
                         (l, r)
                     };
+                    (l, r) = effects.process(l, r, pitch_ratio, state.spatial);
                     (l, r) = state.channel_mode(l, r);
                     // Tap post-EQ and pre-volume: the equalizer shapes what
                     // the bars show, the volume knob never moves them.
@@ -449,6 +457,14 @@ impl AudioOutput {
 
     pub fn set_volume(&self, volume: f32) {
         self.state.lock().volume = volume.clamp(0.0, 1.0);
+    }
+
+    pub fn set_pitch(&self, semitones: Option<f32>) {
+        self.state.lock().pitch_semitones = semitones.filter(|v| v.is_finite()).map(|v| v.clamp(-12., 12.));
+    }
+
+    pub fn set_spatial(&self, active: bool) {
+        self.state.lock().spatial = active;
     }
 
     pub fn set_playback_speed(&self, speed: f32) {

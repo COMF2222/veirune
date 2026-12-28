@@ -1214,6 +1214,29 @@
           "Improved search and window restoration on Windows. Linux now shows an error when the interface fails to load."
         ]
       }
+    },
+    {
+      "version": "1.3.0",
+      "ru": {
+        "title": "Мини-плеер, звук и распознавание музыки",
+        "changes": [
+          "Новый мини-плеер с двумя размерами, закреплением и управлением очередью. На Windows доступны прозрачность и пропуск кликов. Ctrl + Alt + K возвращает управление.",
+          "В панели «Звук» появились эффекты 8D и баса, ручной питч и настройки для отдельных треков.",
+          "На Windows кнопка «Что играет?» в поиске распознаёт музыку по звуку устройства.",
+          "На Windows плеер реже запускает защищённый режим. В настройках звука его можно отключить.",
+          "Обновления показывают список изменений прямо в приложении."
+        ]
+      },
+      "en": {
+        "title": "Mini player, sound controls and music recognition",
+        "changes": [
+          "Switch between two mini player layouts and pin the window. Windows also supports opacity and click-through. Press Ctrl + Alt + K to restore interaction.",
+          "Sound controls include 8D, bass, manual pitch and per-track settings.",
+          "Use What’s playing in Search on Windows to identify music playing on your device.",
+          "The Windows player starts protected playback less often. You can turn it off in Sound settings.",
+          "See what changed directly in the update window."
+        ]
+      }
     }
   ]
 }

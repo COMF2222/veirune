@@ -41,8 +41,74 @@ pub(super) fn eligible(error: &anyhow::Error) -> bool {
 }
 
 impl Player {
-    pub fn enable_web_playback(&self) {
-        self.web_enabled.store(true, Ordering::Release);
+    pub fn set_web_playback(&self, enabled: bool) {
+        self.web_enabled.store(enabled, Ordering::Release);
+        if !enabled {
+            let mut state = self.state.lock();
+            if let Some(slot) = self.web.lock().take()
+                && self.load_is_current(slot.generation)
+            {
+                state.is_playing = false;
+                state.loading = false;
+            }
+        }
+    }
+
+    /// Give the native player first refusal. Only resolve metadata here, never
+    /// start a CDM or two decoders speculatively. The existing broker checks
+    /// the listener's access on both routes.
+    #[cfg(windows)]
+    pub(super) async fn windows_streams(
+        &self,
+        track: &Track,
+        start_ms: u64,
+        generation: u64,
+    ) -> Result<Option<StreamUrls>> {
+        let native = async {
+            self.client
+                .playback_streams_for_track(track)
+                .await
+                .map_err(anyhow::Error::from)
+        };
+        tokio::pin!(native);
+        // Keep both futures pinned. A long request must not be reissued
+        // just because the other resolver returned first.
+        let first = tokio::select! {
+            biased;
+            result = &mut native => Some(result),
+            _ = tokio::time::sleep(Duration::from_millis(650)) => None,
+        };
+        if !self.load_is_current(generation) {
+            return Ok(None);
+        }
+        if let Some(result) = first {
+            match result {
+                Ok(streams) if streams.best_full().is_some() => return Ok(Some(streams)),
+                Err(error) if !skippable_playback_error(&error) => return Err(error),
+                result => {
+                    return if self.load_web(track, start_ms, generation).await? {
+                        Ok(None)
+                    } else {
+                        result.map(Some)
+                    };
+                }
+            }
+        }
+        let web = self.load_web(track, start_ms, generation);
+        tokio::pin!(web);
+        tokio::select! {
+            biased;
+            result = &mut native => match result {
+                Ok(streams) if streams.best_full().is_some() => Ok(Some(streams)),
+                Err(error) if !skippable_playback_error(&error) => Err(error),
+                result => if web.await? { Ok(None) } else { result.map(Some) },
+            },
+            result = &mut web => match result {
+                Ok(true) => Ok(None),
+                Err(error) if !skippable_playback_error(&error) => Err(error),
+                _ => native.await.map(Some),
+            },
+        }
     }
 
     pub fn web_is_active(&self) -> bool {
@@ -104,9 +170,16 @@ impl Player {
         let Some(source) = self.client.web_playback_source(track).await? else {
             return Ok(false);
         };
+        Ok(self.install_web(source, start_ms, generation))
+    }
+
+    fn install_web(&self, source: WebPlaybackSource, start_ms: u64, generation: u64) -> bool {
         let mut state = self.state.lock();
         if !self.load_is_current(generation) {
-            return Ok(true);
+            return true;
+        }
+        if !self.web_enabled.load(Ordering::Acquire) {
+            return false;
         }
         state.duration_ms = source.duration_ms;
         state.position_ms = start_ms.min(source.duration_ms.saturating_sub(1));
@@ -124,7 +197,7 @@ impl Player {
         });
         self.failed_tracks.lock().clear();
         self.output.set_playing(false);
-        Ok(true)
+        true
     }
 
     /// Ignore all callbacks from a previous track, even when its license or
@@ -403,5 +476,20 @@ mod tests {
             ids
         );
         assert!(!state.is_playing);
+    }
+
+    #[test]
+    fn disabling_web_playback_rejects_late_sources_and_stops_the_slot() {
+        let (_dir, _runtime, player) = player();
+        let source = player.web.lock().as_ref().unwrap().source.clone();
+        player.set_web_playback(false);
+        assert!(!player.web_is_active());
+        assert!(!player.state.lock().is_playing);
+        assert!(!player.install_web(source.clone(), 0, 5));
+        player.set_web_playback(true);
+        assert!(player.install_web(source.clone(), 0, 4));
+        assert!(!player.web_is_active());
+        assert!(player.install_web(source, 0, 5));
+        assert!(player.web_is_active());
     }
 }

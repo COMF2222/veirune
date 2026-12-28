@@ -48,7 +48,7 @@ jobs:
       - name: Test lyrics timing
         run: node --experimental-strip-types --test desktop/tests/lyricsTiming.test.ts desktop/tests/waveGreeting.test.ts desktop/tests/studio.test.ts
       - name: Test opaque DRM license envelopes
-        run: node --experimental-strip-types --test desktop/tests/webDrm.test.ts
+        run: node --experimental-strip-types --test desktop/tests/webDrm.test.ts desktop/tests/audioRenderer.test.ts
       - name: Test application behavior, shared audio and lyrics
         # Test compilation also checks the app binary, replacing cargo check.
         run: cargo test --manifest-path desktop/src-tauri/Cargo.toml --locked --all-targets

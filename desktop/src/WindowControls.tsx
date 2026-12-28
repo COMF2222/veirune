@@ -46,9 +46,10 @@ export function WindowControls() {
     document.addEventListener('mousedown', drag)
     return () => document.removeEventListener('mousedown', drag)
   }, [mini])
-  return <div className={`window-controls${mini ? ' compact' : ''}`} role="group" aria-label={t('Управление окном', 'Window controls')}>
+  if (mini) return null
+  return <div className="window-controls" role="group" aria-label={t('Управление окном', 'Window controls')}>
     <button type="button" aria-label={t('Свернуть окно', 'Minimize window')} title={t('Свернуть', 'Minimize')} onClick={() => void action('minimize')}><Minus size={16} /></button>
-    {!mini && <button type="button" aria-label={maximized ? t('Восстановить размер окна', 'Restore window') : t('Развернуть окно', 'Maximize window')} title={maximized ? t('Восстановить', 'Restore') : t('Развернуть', 'Maximize')} onClick={() => void action('maximize')}>{maximized ? <Copy size={14} /> : <Square size={14} />}</button>}
+    <button type="button" aria-label={maximized ? t('Восстановить размер окна', 'Restore window') : t('Развернуть окно', 'Maximize window')} title={maximized ? t('Восстановить', 'Restore') : t('Развернуть', 'Maximize')} onClick={() => void action('maximize')}>{maximized ? <Copy size={14} /> : <Square size={14} />}</button>
     <button type="button" className="window-close" aria-label={t('Закрыть окно приложения', 'Close application window')} title={t('Закрыть', 'Close')} onClick={() => void action('close')}><X size={17} /></button>
     {error && <span className="window-action-error" role="alert">{t('Не удалось изменить окно', 'Could not change the window')}</span>}
   </div>

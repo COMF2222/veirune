@@ -977,6 +977,10 @@ export function DetailActions({ page, id, name }: { page: 'playlist' | 'artist';
   return <div className="detail-actions">{page === 'artist' && <button className="secondary-button" disabled={followBusy} onClick={() => void follow()}>{followed ? <Check size={16} /> : <Plus size={16} />}{followed ? t('Вы подписаны', 'Following') : t('Подписаться', 'Follow')}</button>}{page === 'playlist' && <button className="secondary-button" onClick={() => void pin()}><Pin size={16} fill={isPinned ? 'currentColor' : 'none'} />{isPinned ? t('Открепить', 'Unpin') : t('Быстрый доступ', 'Pin to quick access')}</button>}{isOwn && <><button className="secondary-button" onClick={() => { setDraft(name); setEditing(!editing) }}>{t('Переименовать', 'Rename')}</button><button className="secondary-button danger-button" onClick={() => void remove()}>{t('Удалить плейлист', 'Delete playlist')}</button></>}{editing && <form className="playlist-create" onSubmit={event => { event.preventDefault(); if (draft.trim()) void rename() }}><input aria-label={t('Новое название плейлиста', 'New playlist name')} value={draft} onChange={event => setDraft(event.target.value)} /><button className="secondary-button" type="submit" disabled={!draft.trim()}>{t('Сохранить', 'Save')}</button></form>}{error && <p className="error-text">{error}</p>}</div>
 }
 
+import { PictureInPicture2 } from 'lucide-react'
+import { SoundPanel } from './SoundPanel'
+import { MiniPlayer } from './MiniPlayer'
+import { Identify } from './Identify'
 function PlayerBar({ wallpaperUrl, soundOpen, setSoundOpen, hideBar }: { wallpaperUrl: string | null; soundOpen: boolean; setSoundOpen: (open: boolean) => void; hideBar: boolean }) {
   const { data: state, refetch } = useQuery({ queryKey: ['player'], queryFn: api.player, refetchInterval: query => query.state.data?.isPlaying && !query.state.data?.loading ? 150 : 500, retry: false })
   const queueOpen = useApp(s => s.queueOpen)
@@ -1106,6 +1110,8 @@ function PlayerBar({ wallpaperUrl, soundOpen, setSoundOpen, hideBar }: { wallpap
       } catch { /* Local superlike persists. */ }
     }
   }
+  if (settings?.winamp_window) return <MiniPlayer state={state} settings={settings} track={displayTrack} position={position} length={length}
+    action={action} update={updateSound} restore={toggleMini} mute={toggleMute} like={toggleLike} liked={trackLiked} dislike={setWaveDisliked} disliked={!!waveDisliked}/>
   return <>{!hideBar && <div className="player-bar">
     <div className="player-track" onContextMenu={track ? event => openTrackContextMenu(displayTrack || track, event) : undefined}>{track ? <><button className="player-cover-open" aria-label={t('Открыть плеер', 'Open player')} onClick={() => openNowPlaying(false)}><Artwork item={track} /></button><div><button className="player-track-title" onClick={() => useApp.getState().openTrack(track.id, track.title)}>{track.title}</button>{state?.error || playerError ? <PlaybackError error={state?.error || playerError || ''} english={!!english} retry={state?.error ? () => void action('retry') : undefined} /> : <ArtistCredits track={displayTrack || track} className="player-artist-button" title={artistHint} english={english} />}</div><div className="player-feedback"><button className={`icon-button ${trackLiked ? 'on' : ''}`} disabled={likeBusy} aria-pressed={trackLiked} aria-label={trackLiked ? t('Убрать лайк у трека', 'Unlike track') : t('Лайкнуть трек', 'Like track')} title={trackLiked ? t('Убрать лайк SoundCloud', 'Remove SoundCloud like') : t('Лайкнуть в SoundCloud', 'Like on SoundCloud')} onClick={() => void toggleLike()}><Heart size={17} fill={trackLiked ? 'currentColor' : 'none'} /></button><button className={`icon-button ${isSuperliked ? 'on' : ''}`} aria-pressed={isSuperliked} aria-label={t('Суперлайк', 'Superlike')} title={t('Суперлайк', 'Superlike')} onClick={() => void toggleSuperlike()}><Sparkles size={16} /></button><TrackActionMenu track={displayTrack || track} english={english} size={17} /></div></> : <><div className="player-placeholder"><Music2 size={20} /></div><div><strong>{english ? 'Nothing playing' : 'Ничего не играет'}</strong><small>{english ? 'Choose a track to start' : 'Выбери трек, чтобы начать'}</small></div></>}</div>
     <div className="player-center"><Transport layout="bar">
@@ -1116,7 +1122,7 @@ function PlayerBar({ wallpaperUrl, soundOpen, setSoundOpen, hideBar }: { wallpap
       <button className={`icon-button ${state?.repeat !== 'Off' ? 'on' : ''}`} aria-label={`${english ? 'Repeat' : 'Повтор'}: ${state?.repeat || 'Off'}`} title={`${english ? 'Repeat' : 'Повтор'}: ${state?.repeat || 'Off'}`} onClick={() => void action('repeat')}><Repeat2 size={18} />{state?.repeat === 'One' && <span className="repeat-one">1</span>}</button>
     </Transport><div className="timeline"><span>{duration(position)}</span>{track && waveSeek ? <WaveformBar track={track} positionMs={position} durationMs={length} barCount={72} label={t('Позиция трека', 'Track position')} onSeek={ms => void action('seek', ms)} /> : <input type="range" className="timeline-seek" min={0} max={length} step={1000} value={Math.min(position, length)} style={{ '--seek-progress': `${Math.min(100, position / length * 100)}%` } as React.CSSProperties} ref={wheelRef} {...seekHandlers} aria-label={t('Позиция трека', 'Track position')} />}<span>{duration(length)}</span></div></div>
      <div className="player-extra"><SleepTimerButton state={state} english={!!english} />{state?.previewFallback && <span className="stream-quality" title={t('SoundCloud разрешил воспроизвести только короткий фрагмент', 'SoundCloud made only a short preview available')}>{t('Фрагмент', 'Preview')}</span>}{(state?.bitrateKbps || 0) > 0 && <span className="stream-quality" title={state?.sampleRate ? `${(state.sampleRate / 1000).toFixed(1)} kHz` : undefined}>{state!.bitrateKbps} kbps</span>}<button className={`icon-button ab-loop-button ${state?.abStartMs != null ? 'on' : ''}`} disabled={!track} aria-label={abHint} title={abHint} onClick={() => void action('ab_loop')}>{abLabel}</button><VolumeControl percent={volumePercent} english={!!english} onPreview={percent => { void api.transport('volume', percent / 100) }} onCommit={percent => { void action('volume', percent / 100) }} onToggleMute={() => void toggleMute()} /><button className="icon-button sound-controls-trigger" aria-label={t('Настройки звука', 'Sound controls')} title={t('Настройки звука', 'Sound controls')} onClick={() => setSoundOpen(true)}><Settings2 size={18} /></button><button className="icon-button" disabled={!track} aria-label={t('Открыть трек на весь экран', 'Open full screen player')} title={t('На весь экран', 'Full screen')} onClick={() => openNowPlaying(false)}><Maximize2 size={19} /></button><button className={`icon-button queue-trigger ${queueOpen ? 'on' : ''}`} aria-label={english ? 'Open queue' : 'Открыть очередь'} title={english ? 'Queue' : 'Очередь'} onClick={() => setQueueOpen(!queueOpen)}><ListMusic size={20} /></button><button className="icon-button" aria-label={settings?.winamp_window ? english ? 'Restore window' : 'Развернуть окно' : english ? 'Mini player' : 'Мини-плеер'} title={settings?.winamp_window ? english ? 'Restore window' : 'Развернуть окно' : english ? 'Mini player' : 'Мини-плеер'} onClick={() => void toggleMini()}>{settings?.winamp_window ? <Maximize2 size={18} /> : <Minimize2 size={18} />}</button></div>
-   </div>}<Dialog.Root open={soundOpen} onOpenChange={setSoundOpen}><Dialog.Portal><Dialog.Overlay className="dialog-overlay sound-controls-overlay" /><Dialog.Content className="sound-controls-panel"><div className="sound-controls-heading"><Dialog.Title>{t('Звук', 'Sound')}</Dialog.Title><Dialog.Close className="icon-button" aria-label={t('Закрыть', 'Close')}><X size={20} /></Dialog.Close></div><div className="sound-speed"><label htmlFor="sound-speed-slider">{t('Скорость', 'Speed')} <output>{(state?.playbackSpeed || 1).toFixed(2)}×</output></label><input id="sound-speed-slider" type="range" min="0.5" max="2" step="0.05" value={state?.playbackSpeed || 1} onChange={event => void action('speed', Number(event.target.value))} /><div className="sound-speed-presets">{[0.75, 1, 1.25, 1.5, 2].map(speed => <button key={speed} className={(state?.playbackSpeed || 1) === speed ? 'active' : ''} onClick={() => void action('speed', speed)}>{speed}×</button>)}</div><small>{t('При изменении скорости меняется и высота звука.', 'Changing speed also changes pitch.')}</small></div>{settings && <Equalizer settings={settings} update={updateSound} />}</Dialog.Content></Dialog.Portal></Dialog.Root>{queueOpen && <><div className="v-queue-backdrop" onClick={() => setQueueOpen(false)} /><QueuePanel state={state} english={!!english} action={action} onClose={() => setQueueOpen(false)} /></>}{nowPlayingOpen && state && track && <NowPlaying state={state} track={track} displayTrack={displayTrack || track} settings={settings} wallpaperUrl={wallpaperUrl} liked={trackLiked} disliked={!!waveDisliked} onLike={() => void toggleLike()} onDislike={() => void setWaveDisliked()} onQueue={() => { setNowPlayingOpen(false); setQueueOpen(true) }} onSound={() => setSoundOpen(true)} onAction={action} onTrack={() => { setNowPlayingOpen(false); useApp.getState().openTrack(track.id, track.title) }} onClose={() => setNowPlayingOpen(false)} focusLyrics={nowPlayingLyrics} alignTrack={alignTrack} onAligned={() => setAlignTrack(0)} />}</>
+   </div>}{settings && <SoundPanel open={soundOpen} setOpen={setSoundOpen} state={state} settings={settings} update={updateSound} action={action}/>}{queueOpen && <><div className="v-queue-backdrop" onClick={() => setQueueOpen(false)} /><QueuePanel state={state} english={!!english} action={action} onClose={() => setQueueOpen(false)} /></>}{nowPlayingOpen && state && track && <NowPlaying state={state} track={track} displayTrack={displayTrack || track} settings={settings} wallpaperUrl={wallpaperUrl} liked={trackLiked} disliked={!!waveDisliked} onLike={() => void toggleLike()} onDislike={() => void setWaveDisliked()} onQueue={() => { setNowPlayingOpen(false); setQueueOpen(true) }} onSound={() => setSoundOpen(true)} onAction={action} onTrack={() => { setNowPlayingOpen(false); useApp.getState().openTrack(track.id, track.title) }} onClose={() => setNowPlayingOpen(false)} focusLyrics={nowPlayingLyrics} alignTrack={alignTrack} onAligned={() => setAlignTrack(0)} />}</>
 }
 
 export default function App() {
@@ -1316,8 +1322,8 @@ export default function App() {
     windowLayoutQueue.current = windowLayoutQueue.current.catch(() => {}).then(async () => {
       const appWindow = getCurrentWindow()
       if (mini) {
-        const miniWidth = 420
-        const miniHeight = 104
+        const miniWidth = 388
+        const miniHeight = settings.winamp_shade ? 118 : 264
         const [physicalSize, scaleFactor] = await Promise.all([appWindow.innerSize(), appWindow.scaleFactor()])
         const nativeSize = physicalSize.toLogical(scaleFactor)
         const entering = previousMini.current === false || (previousMini.current === null
@@ -1363,7 +1369,7 @@ export default function App() {
       if (mini) await appWindow.setAlwaysOnTop(settings.winamp_on_top)
       previousMini.current = mini
     }).catch(error => console.error('Window layout:', error))
-  }, [settings?.winamp_window, settings?.winamp_on_top])
+  }, [settings?.winamp_window, settings?.winamp_on_top, settings?.winamp_shade])
   const view = useMemo(() => page === 'likes' ? 'likes' : page === 'history' ? 'history' : '', [page])
   const { data: pageTracks } = useTracks(view, undefined, page === 'artist' ? artistId || undefined : playlistId || undefined)
   const history = useApp(s => s.history)
@@ -1439,7 +1445,7 @@ export default function App() {
       const target = event.target as HTMLElement | null
       const typing = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target?.isContentEditable
       if (typing || target?.closest('select, [role=slider], [role=textbox], [role=dialog], [role=menu]')) return
-      if ((event.ctrlKey || event.metaKey) && ['f', 'k'].includes(event.key.toLowerCase())) { event.preventDefault(); searchRef.current?.focus() }
+      if (!event.altKey && (event.ctrlKey || event.metaKey) && ['f', 'k'].includes(event.key.toLowerCase())) { event.preventDefault(); searchRef.current?.focus() }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'm' && settings) {
         event.preventDefault()
         void api.setSetting('winamp_window', !settings.winamp_window)
@@ -1513,10 +1519,12 @@ export default function App() {
             return
           }
           if ((/^(https?:\/\/|soundcloud:|fastcloud:|(?:on\.)?soundcloud\.com\/|\d+$)/i.test(draftQuery.trim()))) { event.preventDefault(); void openLink(draftQuery.trim()) } else setSearch(draftQuery) } }} placeholder={english ? 'What do you want to listen to?' : 'Что хочешь послушать?'} aria-label={english ? 'Search' : 'Поиск'} />
+        <Identify english={!!english} search={value => {window.clearTimeout(pendingSearch.current); setDraftQuery(value); setSearch(value); setPage('search')}} />
         {draftQuery ? <button type="button" aria-label={english ? 'Clear search' : 'Очистить поиск'} onClick={() => {window.clearTimeout(pendingSearch.current); setDraftQuery(''); setSearch('')}}><X size={15} /></button> : <kbd className="v-search-kbd">Ctrl K</kbd>}
       </label>
 
       <div className="v-topbar-right">
+        {hidePlayerBar && <button className="icon-button" title={english?'Mini player':'Мини-плеер'} aria-label={english?'Mini player':'Мини-плеер'} onClick={()=>void api.setSetting('winamp_window',true).then(()=>queryClient.invalidateQueries({queryKey:['settings']}))}><PictureInPicture2 size={18}/></button>}
         <TopTools english={english} owner={profile?.status === 'ready' ? profile.data.id : 0}/>
         <button type="button" className="icon-button" aria-label={isLightTheme ? (english ? 'Dark mode' : 'Тёмная тема') : (english ? 'Light mode' : 'Светлая тема')} title={isLightTheme ? (english ? 'Dark mode' : 'Тёмная тема') : (english ? 'Light mode' : 'Светлая тема')} onClick={toggleTheme}>{isLightTheme ? <Moon size={16} /> : <Sun size={16} />}</button>
         <button ref={wallpaperButton} className="icon-button wallpaper-toggle" aria-label={english ? 'Wallpaper only' : 'Только фон'} title={english ? 'Wallpaper only · click or Esc to return' : 'Только фон · клик или Esc, чтобы вернуться'} onClick={() => setWallpaperOnly(true)}><Image size={16} /></button>
@@ -1612,7 +1620,7 @@ export default function App() {
       </div>
     </aside>
 
-     <main className="main"><UpdateNotice english={english} />{linkError && <div className="link-error error-text" role="alert">{linkError}</div>}
+     <main className="main">{!settings?.winamp_window && <UpdateNotice english={english} />}{linkError && <div className="link-error error-text" role="alert">{linkError}</div>}
       <div className="scroll-area" key={page === 'artist' ? 'artist:' + artistId : page === 'playlist' ? 'playlist:' + playlistId : page === 'track' ? 'track:' + trackId : page}>
          {page === 'home' && <HomePage english={!!english} onOpenSound={() => setSoundOpen(true)} lyricsOpen={lyricsOpen} onToggleLyrics={() => setLyricsOpen(value => { localStorage.setItem('fastcloud:lyrics-open', String(!value)); return !value })} onOpenNowPlaying={() => window.dispatchEvent(new CustomEvent('veirune:open-player', { detail: { lyrics: true } }))} />}
          {page === 'moments' && <MomentsPage english={!!english} />}

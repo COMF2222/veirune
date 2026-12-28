@@ -1,0 +1,12 @@
+.search-input .vr-identify,.search-box .vr-identify {display:grid;place-items:center;min-width:34px;height:34px;padding:0;border:0;border-radius:12px;background:transparent;color:var(--accent,#ff642e);cursor:pointer}
+.vr-identify:hover{background:#ff63271c}
+dialog.vr-identify-dialog{position:fixed;inset:0;margin:auto;box-sizing:border-box;width:min(360px,92vw);text-align:center;padding:32px 26px 24px;color:#fafafa;background:#1a1b20;border:1px solid #ffffff26;border-radius:24px;box-shadow:0 16px 70px #0007}
+.vr-identify-dialog::backdrop{background:#090a0d99}
+.vr-identify-dialog>div{width:72px;height:72px;display:grid;place-items:center;border-radius:50%;margin:0 auto 18px;background:#ff692220;color:#ff813f}
+.vr-identify-dialog .listening{animation:vrpulse 1s infinite alternate}
+@keyframes vrpulse{to{box-shadow:0 0 0 10px #ff69221a}}
+.vr-identify-dialog h2{font-size:21px;margin:0}
+.vr-identify-dialog p{color:#c6c7d0;font-size:14px;line-height:1.55;margin:12px 0 22px;overflow-wrap:anywhere}
+.vr-identify-dialog>button{padding:12px;border:0;color:white;background:none;cursor:pointer}
+.vr-identify-dialog>button:first-child{position:absolute;top:6px;right:6px}
+.vr-identify-dialog>button:last-child{border-radius:14px;background:#e64d11;width:100%;font-size:15px;font-weight:650}

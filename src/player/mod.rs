@@ -1395,22 +1395,27 @@ impl Player {
     async fn load_track_async(&self, track: Track, start_ms: u64, generation: u64) -> Result<()> {
         let urn = track.urn();
         let offline_url = offline_playlist_url(track.id);
-        if offline_url.is_none() && track.is_snippet() {
-            match self.load_web(&track,start_ms,generation).await {
-                Ok(true) => return Ok(()),
-                Err(error) if !skippable_playback_error(&error) => return Err(error),
-                _ => {},
-            }
-        }
-        let streams: Option<StreamUrls> = if offline_url.is_none() {
-            Some(
-                self.client
-                    .playback_streams_for_track(&track)
-                    .await
-                    .context("fetch streams")?,
-            )
-        } else {
+        let streams: Option<StreamUrls> = if offline_url.is_some() {
             None
+        } else if track.is_snippet() && self.web_enabled.load(Ordering::Acquire) {
+            #[cfg(windows)]
+            {
+                let Some(streams) = self.windows_streams(&track, start_ms, generation).await? else {
+                    return Ok(());
+                };
+                Some(streams)
+            }
+            #[cfg(not(windows))]
+            {
+                match self.load_web(&track, start_ms, generation).await {
+                    Ok(true) => return Ok(()),
+                    Err(error) if !skippable_playback_error(&error) => return Err(error),
+                    _ => {}
+                }
+                Some(self.client.playback_streams_for_track(&track).await.context("fetch streams")?)
+            }
+        } else {
+            Some(self.client.playback_streams_for_track(&track).await.context("fetch streams")?)
         };
         if !self.load_is_current(generation) {
             return Ok(());
@@ -1456,6 +1461,10 @@ impl Player {
                 let duration_ms = pl.duration_ms().context("empty HLS playlist")?;
                 available_duration_ms = duration_ms;
                 is_preview = is_preview_stream(&track, duration_ms);
+                #[cfg(windows)]
+                if is_preview && track.is_snippet() && self.load_web(&track, start_ms, generation).await? {
+                    return Ok(());
+                }
                 anyhow::ensure!(!is_preview, "No full stream available; SoundCloud stream is a preview");
                 output_start_ms = preview_seek_start(start_ms, duration_ms);
                 let is_fmp4 = pl.init_uri.is_some();
